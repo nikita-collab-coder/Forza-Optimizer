@@ -1,0 +1,50 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#include "nvidium_common.glsl"
+// Same vertex processing as vanilla core/terrain.vsh (multidraw variant), 28-byte BLOCK vertices read from the
+// chunk vertex buffer; each quad becomes the triangles 0-1-2 and 2-3-0, like the shared quad index buffer.
+layout(local_size_x = 32) in;
+layout(triangles, max_vertices = 128, max_primitives = 64) out;
+taskPayloadSharedEXT TaskPayload task;
+layout(location = 0) out float sphericalVertexDistance[];
+layout(location = 1) out float cylindricalVertexDistance[];
+layout(location = 2) out vec4 vertexColor[];
+layout(location = 3) out vec2 texCoord0[];
+layout(location = 4) out float chunkVisibility[];
+
+void main() {
+    uint command = task.command;
+    uint quads = commandData[command] / 6u;
+    uint firstQuad = commandData[command + 2u] / 6u;
+    uint baseVertex = commandData[command + 3u];
+    uint section = (draw.sectionBase + commandData[command + 4u]) * 4u;
+    uint first = gl_WorkGroupID.x * 32u;
+    uint count = min(32u, quads - first);
+    SetMeshOutputsEXT(count * 4u, count * 2u);
+    uint t = gl_LocalInvocationIndex;
+    if (t >= count) {
+        return;
+    }
+    ivec3 chunkPosition = ivec3(int(sectionData[section]), int(sectionData[section + 1u]), int(sectionData[section + 2u]));
+    float sectionVisibility = uintBitsToFloat(sectionData[section + 3u]);
+    uint quad = firstQuad + first + t;
+    for (uint k = 0u; k < 4u; k++) {
+        uint o = (baseVertex + quad * 4u + k) * 7u;
+        vec3 position = vec3(uintBitsToFloat(vertexData[o]), uintBitsToFloat(vertexData[o + 1u]), uintBitsToFloat(vertexData[o + 2u]));
+        vec4 color = unpackUnorm4x8(vertexData[o + 3u]);
+        vec2 uv0 = vec2(uintBitsToFloat(vertexData[o + 4u]), uintBitsToFloat(vertexData[o + 5u]));
+        uint light = vertexData[o + 6u];
+        ivec2 uv2 = ivec2(int(light << 16) >> 16, int(light) >> 16);
+        vec3 pos = position + (chunkPosition - CameraBlockPos) + CameraOffset;
+        uint v = t * 4u + k;
+        gl_MeshVerticesEXT[v].gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
+        sphericalVertexDistance[v] = length(pos);
+        cylindricalVertexDistance[v] = max(length(pos.xz), abs(pos.y));
+        vertexColor[v] = color * textureLod(Sampler2, clamp((uv2 / 256.0) + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)), 0.0);
+        texCoord0[v] = uv0;
+        float dist = length(pos);
+        chunkVisibility[v] = mix(1.0, sectionVisibility, clamp((dist - 16.0) / 16.0, 0.0, 1.0));
+    }
+    gl_PrimitiveTriangleIndicesEXT[t * 2u] = uvec3(t * 4u, t * 4u + 1u, t * 4u + 2u);
+    gl_PrimitiveTriangleIndicesEXT[t * 2u + 1u] = uvec3(t * 4u + 2u, t * 4u + 3u, t * 4u);
+}

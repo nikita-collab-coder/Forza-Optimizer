@@ -1,0 +1,22 @@
+[versions]
+asm = "9.11.1"
+mixin = "0.17.5+mixin.0.8.7"
+mixinextras = "0.5.5"
+gson = "2.14.0"
+jetbrains-annotations = "26.1.0"
+fabric-loader = "0.20.1"
+
+[libraries]
+asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
+asm-tree = { module = "org.ow2.asm:asm-tree", version.ref = "asm" }
+asm-commons = { module = "org.ow2.asm:asm-commons", version.ref = "asm" }
+asm-util = { module = "org.ow2.asm:asm-util", version.ref = "asm" }
+asm-analysis = { module = "org.ow2.asm:asm-analysis", version.ref = "asm" }
+mixin = { module = "net.fabricmc:sponge-mixin", version.ref = "mixin" }
+mixinextras = { module = "io.github.llamalad7:mixinextras-common", version.ref = "mixinextras" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+jetbrains-annotations = { module = "org.jetbrains:annotations", version.ref = "jetbrains-annotations" }
+fabric-loader = { module = "net.fabricmc:fabric-loader", version.ref = "fabric-loader" }
+
+[bundles]
+asm = ["asm", "asm-tree", "asm-commons", "asm-util", "asm-analysis"]

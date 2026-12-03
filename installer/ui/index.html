@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="mono">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forza Optimizer</title>
+<style>
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: block;
+  src: url("{{assets/inter-latin.woff2}}") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: block;
+  src: url("{{assets/inter-cyrillic.woff2}}") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+:root { --panorama: url("{{assets/panorama.jpg}}"); --grass: url("{{assets/grass.png}}"); }
+{{app.css}}
+</style>
+</head>
+<body>
+<div class="window" id="window">
+  <svg class="glow-arc glow-top" viewBox="0 0 600 140" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="arcTop" x1="0" x2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity="0"/><stop offset=".7" stop-color="var(--accent)" stop-opacity=".9"/><stop offset="1" stop-color="var(--accent-2)" stop-opacity="0"/></linearGradient></defs>
+    <path d="M0 132 C 220 128, 420 90, 600 0" stroke="url(#arcTop)" stroke-width="3" fill="none"/>
+  </svg>
+  <header class="titlebar" id="titlebar">
+    <div class="brand">
+      <div class="logo">{{assets/logo.svg}}</div>
+      <div class="brand-text">
+        <div class="brand-name">Forza Optimizer</div>
+        <div class="brand-sub" data-i18n="app.subtitle"></div>
+      </div>
+    </div>
+    <div class="window-buttons">
+      <button class="wbtn" id="btn-min" data-icon="min" aria-label="Minimize"></button>
+      <button class="wbtn" id="btn-max" data-icon="max" aria-label="Maximize"></button>
+      <button class="wbtn close" id="btn-close" data-icon="close" aria-label="Close"></button>
+    </div>
+  </header>
+  <div class="body">
+    <nav class="sidebar">
+      <div class="nav" id="nav">
+        <button class="nav-item active" data-page="home"><span data-icon="home"></span><span data-i18n="nav.home"></span></button>
+        <button class="nav-item" data-page="optimization"><span data-icon="sliders"></span><span data-i18n="nav.optimization"></span></button>
+        <button class="nav-item" data-page="visual"><span data-icon="brush"></span><span data-i18n="nav.visual"></span></button>
+        <button class="nav-item" data-page="settings"><span data-icon="gear"></span><span data-i18n="nav.settings"></span></button>
+        <button class="nav-item" data-page="about"><span data-icon="info"></span><span data-i18n="nav.about"></span></button>
+      </div>
+      <svg class="glow-arc glow-side" viewBox="0 0 300 200" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="arcSide" x1="0" x2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".95"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+        <path d="M0 190 C 60 110, 160 70, 300 60" stroke="url(#arcSide)" stroke-width="3" fill="none"/>
+      </svg>
+      <div class="mc-status">
+        <div class="grass"></div>
+        <div>
+          <div class="mc-name" data-i18n="status.minecraft"></div>
+          <div class="mc-state"><span class="dot" id="mc-dot"></span><span id="mc-state"></span></div>
+        </div>
+      </div>
+    </nav>
+    <main class="content" id="content">
+      <div class="panorama" id="panorama"></div>
+      <section class="page active" id="page-home"></section>
+      <section class="page" id="page-optimization"></section>
+      <section class="page" id="page-visual"></section>
+      <section class="page" id="page-settings"></section>
+      <section class="page" id="page-about"></section>
+      <div class="overlay" id="overlay"></div>
+    </main>
+  </div>
+  <div class="toast" id="toast"></div>
+</div>
+<script>{{icons.js}}</script>
+<script>{{i18n.js}}</script>
+<script>{{app.js}}</script>
+</body>
+</html>

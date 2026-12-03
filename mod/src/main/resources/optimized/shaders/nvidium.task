@@ -1,0 +1,12 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#include "nvidium_common.glsl"
+// One task workgroup per draw command (a face-culled range of one section's quads); 32 quads per mesh workgroup.
+layout(local_size_x = 1) in;
+taskPayloadSharedEXT TaskPayload task;
+void main() {
+    uint command = draw.commandBase + gl_WorkGroupID.x * 5u;
+    uint quads = commandData[command] / 6u;
+    task.command = command;
+    EmitMeshTasksEXT((quads + 31u) / 32u, 1u, 1u);
+}

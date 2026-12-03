@@ -1,0 +1,39 @@
+{
+  "RT_GROUP_ICON": {
+    "#1": { "0000": ["icon.png"] }
+  },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "identity": { "name": "ForzaOptimizer.Installer", "version": "@VERSION4@" },
+        "description": "Forza Optimizer installer for Minecraft: Java Edition",
+        "minimum-os": "win7",
+        "execution-level": "as invoker",
+        "ui-access": false,
+        "auto-elevate": false,
+        "dpi-awareness": "system",
+        "use-common-controls-v6": true,
+        "long-path-aware": true
+      }
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "fixed": { "file_version": "@VERSION4@", "product_version": "@VERSION4@" },
+        "info": {
+          "0409": {
+            "CompanyName": "Forza Optimizer",
+            "FileDescription": "Forza Optimizer — installer for Minecraft @MC@",
+            "FileVersion": "@VERSION@",
+            "InternalName": "forza-optimizer-installer",
+            "LegalCopyright": "Forza Optimizer project",
+            "OriginalFilename": "@EXE@",
+            "ProductName": "Forza Optimizer",
+            "ProductVersion": "@VERSION@"
+          }
+        }
+      }
+    }
+  }
+}

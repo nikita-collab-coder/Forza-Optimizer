@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "optimized",
+  "name": "Optimized",
+  "version": "${version}",
+  "entrypoints": {
+    "client": ["dev.optimized.mod.OptimizedMod"]
+  },
+  "mixins": ["optimized.mixins.json"]
+}

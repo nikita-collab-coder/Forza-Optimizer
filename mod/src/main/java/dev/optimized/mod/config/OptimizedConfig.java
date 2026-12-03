@@ -1,0 +1,167 @@
+package dev.optimized.mod.config;
+
+import dev.optimized.mod.compat.ModCompat;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Properties;
+
+/**
+ * {@code config/optimized.properties}: {@code preset=off|safe|balanced|aggressive} (default aggressive) and optional
+ * per-feature overrides {@code feature.<id>=true|false}. Per-mixin overrides {@code mixin.<name>=false} (debugging)
+ * are still honoured by the mixin plugin. {@code lod_distance=<chunks>} is how far the simplified distant terrain
+ * (feature {@code lod}) reaches, one of {@link #LOD_DISTANCES}.
+ */
+public final class OptimizedConfig {
+    private static final Logger LOGGER = LoggerFactory.getLogger("Optimized");
+    public static final String FILE_NAME = "optimized.properties";
+
+    private static Path file;
+    private static Preset preset = Preset.DEFAULT;
+    private static final Map<Feature, Boolean> overrides = new EnumMap<>(Feature.class);
+    private static final Properties raw = new Properties();
+    /** Features as they were at startup: decides which startup-only mixins are applied. */
+    private static final Map<Feature, Boolean> atStartup = new EnumMap<>(Feature.class);
+    /** Choices for the LOD distance, in chunks. */
+    public static final int[] LOD_DISTANCES = {32, 64, 128, 256};
+    public static final int DEFAULT_LOD_DISTANCE = 64;
+    private static volatile int lodDistance = DEFAULT_LOD_DISTANCE;
+
+    private OptimizedConfig() {
+    }
+
+    /** Loads the file once at startup (called by the mixin plugin before any mixin is applied). */
+    public static synchronized void load(Path configDirectory) {
+        file = configDirectory.resolve(FILE_NAME);
+        raw.clear();
+        if (Files.isRegularFile(file)) {
+            try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                raw.load(reader);
+            } catch (IOException e) {
+                throw new UncheckedIOException("Cannot read " + file, e);
+            }
+        }
+        preset = raw.containsKey("preset") ? Preset.byId(raw.getProperty("preset")) : Preset.DEFAULT;
+        overrides.clear();
+        for (Feature feature : Feature.values()) {
+            String value = raw.getProperty("feature." + feature.id());
+            if (value != null) {
+                overrides.put(feature, parseBoolean("feature." + feature.id(), value));
+            }
+        }
+        lodDistance = raw.containsKey("lod_distance") ? parseLodDistance(raw.getProperty("lod_distance")) : DEFAULT_LOD_DISTANCE;
+        apply();
+        atStartup.clear();
+        for (Feature feature : Feature.values()) {
+            atStartup.put(feature, feature.enabled());
+        }
+        LOGGER.info("Optimization preset: {}", preset.id());
+    }
+
+    public static synchronized Preset preset() {
+        return preset;
+    }
+
+    /** Selects a preset and drops per-feature overrides; live features change immediately. */
+    public static synchronized void setPreset(Preset newPreset) {
+        preset = newPreset;
+        overrides.clear();
+        apply();
+        save();
+    }
+
+    /** Overrides one feature (kept unless the preset is changed afterwards). */
+    public static synchronized void setFeature(Feature feature, boolean enabled) {
+        if (enabled == feature.includedIn(preset)) {
+            overrides.remove(feature);
+        } else {
+            overrides.put(feature, enabled);
+        }
+        apply();
+        save();
+    }
+
+    /** Hot path (every frame): a plain volatile read. */
+    public static int lodDistance() {
+        return lodDistance;
+    }
+
+    public static synchronized void setLodDistance(int chunks) {
+        lodDistance = parseLodDistance(Integer.toString(chunks));
+        save();
+    }
+
+    public static synchronized boolean isOverridden(Feature feature) {
+        return overrides.containsKey(feature);
+    }
+
+    /** True if a restart-only feature is configured differently from what is running. */
+    public static synchronized boolean needsRestart(Feature feature) {
+        return !feature.live() && atStartup.getOrDefault(feature, false) != feature.enabled();
+    }
+
+    public static synchronized boolean enabledAtStartup(Feature feature) {
+        return atStartup.getOrDefault(feature, false);
+    }
+
+    public static synchronized String rawProperty(String key) {
+        return raw.getProperty(key);
+    }
+
+    private static void apply() {
+        for (Feature feature : Feature.values()) {
+            feature.setEnabled(overrides.getOrDefault(feature, feature.includedIn(preset)) && !ModCompat.isBlocked(feature));
+        }
+    }
+
+    private static void save() {
+        if (file == null) {
+            return;
+        }
+        Properties out = new Properties();
+        for (String key : raw.stringPropertyNames()) {
+            if (key.startsWith("mixin.")) {
+                out.setProperty(key, raw.getProperty(key)); // keep debugging overrides
+            }
+        }
+        out.setProperty("preset", preset.id());
+        out.setProperty("lod_distance", Integer.toString(lodDistance));
+        overrides.forEach((feature, value) -> out.setProperty("feature." + feature.id(), value.toString()));
+        try {
+            Files.createDirectories(file.getParent());
+            try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+                out.store(writer, "Optimized: preset = off | safe | balanced | aggressive; feature.<id>=true|false; lod_distance = 32 | 64 | 128 | 256");
+            }
+        } catch (IOException e) {
+            LOGGER.error("Cannot save {}", file, e);
+        }
+    }
+
+    private static int parseLodDistance(String value) {
+        String v = value.trim();
+        for (int choice : LOD_DISTANCES) {
+            if (v.equals(Integer.toString(choice))) {
+                return choice;
+            }
+        }
+        throw new IllegalArgumentException(FILE_NAME + ": lod_distance must be one of " + java.util.Arrays.toString(LOD_DISTANCES) + ", got '" + value + "'");
+    }
+
+    private static boolean parseBoolean(String key, String value) {
+        String v = value.trim();
+        if (!v.equals("true") && !v.equals("false")) {
+            throw new IllegalArgumentException(FILE_NAME + ": " + key + " must be true or false, got '" + value + "'");
+        }
+        return Boolean.parseBoolean(v);
+    }
+}
