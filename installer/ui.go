@@ -54,7 +54,7 @@ func callMethod(f any, params []json.RawMessage) (any, error) {
 type devHost struct{}
 
 func (devHost) pickFolder(string) (string, error) { return os.Getenv("FORZA_DEV_PICK"), nil }
-func (devHost) openPath(string) error            { return nil }
+func (devHost) openPath(string) error             { return nil }
 func (devHost) minimize()                         {}
 func (devHost) toggleMaximize()                   {}
 func (devHost) close()                            {}

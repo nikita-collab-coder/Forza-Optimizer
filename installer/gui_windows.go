@@ -177,14 +177,14 @@ func (h *winHost) openPath(path string) error {
 }
 
 type browseInfo struct {
-	Owner        uintptr
-	Root         uintptr
-	DisplayName  *uint16
-	Title        *uint16
-	Flags        uint32
-	Callback     uintptr
-	LParam       uintptr
-	Image        int32
+	Owner       uintptr
+	Root        uintptr
+	DisplayName *uint16
+	Title       *uint16
+	Flags       uint32
+	Callback    uintptr
+	LParam      uintptr
+	Image       int32
 }
 
 // pickFolder shows the system folder picker; "" when cancelled.

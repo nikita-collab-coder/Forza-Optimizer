@@ -33,7 +33,7 @@ var conflictingFabricMods = []string{
 // none, and which version.
 func fabricState(b *bundle, dir string) (string, string) {
 	if exists(filepath.Join(dir, fabricModsDir, b.Fabric.ModJarName)) {
-		return "current", b.BundleVersion
+		return "current", b.ModVersion
 	}
 	for _, jar := range fabricModJars(dir) {
 		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(jar), fabricJarPrefix), ".jar")

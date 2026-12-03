@@ -1,6 +1,23 @@
+# Gradle
 .gradle/
 build/
-run/
 */build/
+build-logic/.gradle/
+
+# Game folders of the dev runs
+run/
+run-fabric/
+
+# Build outputs
+*.zip
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+installer/rsrc_*.syso
+
+# Logs, profiles, IDE
+*.log
+*.jfr
 .idea/
 *.iml
+.vscode/
+.DS_Store

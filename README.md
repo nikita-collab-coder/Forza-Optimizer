@@ -1,25 +1,138 @@
-# Optimized
+<div align="center">
 
-A lightweight custom loader plus a performance mod for **Minecraft: Java Edition 26.3** (unobfuscated, Java 25).
-The plan, the reasoning for every optimization, and the Stage 1/2 reports are in [`docs/PLAN.md`](docs/PLAN.md).
+<img src="docs/readme/logo.svg" width="96" alt="Forza Optimizer logo">
 
-## Layout
+# Forza Optimizer
 
-| Path | What |
-|---|---|
-| `build-logic/` | Gradle plugins: resolve and verify 26.3 from Mojang (`optimized.minecraft`), dev run, launcher profile, `scanHotspots` audit (`optimized.client-run`) |
-| `loader/` | The loader: `GameClassLoader`, mod discovery (`optimized.mod.json`), Mixin service, entrypoints |
-| `mod/` | The optimization mod: one mixin per optimization, each one can be switched off |
-| `installer/` | Windows installer (Go, no dependencies): embeds the launcher bundle and installs it |
-| `tools/bench/` | Benchmark scene (datapack) and JFR analysis scripts |
+A performance mod for Minecraft: Java Edition 26.3, with its own small loader and a Windows installer.
 
-## Requirements
+<img src="docs/readme/promo.gif" width="720" alt="Forza Optimizer trailer">
 
-* JDK 25 (Gradle toolchains and the Gradle daemon both use it, see `gradle/gradle-daemon-jvm.properties`)
-* Go 1.24+ on PATH, only for building the Windows installer
-* Network access to `piston-meta.mojang.com`, `piston-data.mojang.com`, `libraries.minecraft.net`, `resources.download.minecraft.net` and Maven Central
+[Download](https://github.com/nikita-collab-coder/Forza-Optimizer/releases/latest) ·
+[What it does](#what-it-does) ·
+[Numbers](#numbers) ·
+[Install](#install) ·
+[Build](#building-from-source) ·
+[Contact](#contact)
 
-## Build and run
+</div>
+
+## Stack
+
+<p>
+<img src="https://img.shields.io/badge/Java_25-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 25">
+<img src="https://img.shields.io/badge/Minecraft_26.3-3C8527?style=for-the-badge&logo=mojangstudios&logoColor=white" alt="Minecraft 26.3">
+<img src="https://img.shields.io/badge/Mixin-7B2FBE?style=for-the-badge" alt="Mixin">
+<img src="https://img.shields.io/badge/MixinExtras-9D4EDD?style=for-the-badge" alt="MixinExtras">
+<img src="https://img.shields.io/badge/ASM-B91C1C?style=for-the-badge" alt="ASM">
+<img src="https://img.shields.io/badge/Fabric-DBB68B?style=for-the-badge" alt="Fabric">
+<img src="https://img.shields.io/badge/Vulkan-AC162C?style=for-the-badge&logo=vulkan&logoColor=white" alt="Vulkan">
+<img src="https://img.shields.io/badge/OpenGL-5586A4?style=for-the-badge&logo=opengl&logoColor=white" alt="OpenGL">
+<img src="https://img.shields.io/badge/Gradle-02303A?style=for-the-badge&logo=gradle&logoColor=white" alt="Gradle">
+<img src="https://img.shields.io/badge/Go-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go">
+<img src="https://img.shields.io/badge/WebView2-0078D4?style=for-the-badge" alt="WebView2">
+<img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" alt="JavaScript">
+<img src="https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white" alt="HTML5">
+<img src="https://img.shields.io/badge/CSS-663399?style=for-the-badge&logo=css&logoColor=white" alt="CSS">
+</p>
+
+The mod is plain Java 25 with Mixin, written against Mojang's own names (26.3 ships unobfuscated). The same jar runs
+on our loader or on Fabric. The installer is a Go program with an HTML/JS window in WebView2.
+
+## What it does
+
+Most of the work goes into the client frame and the world tick, plus loading new terrain without hitches.
+
+Rendering
+- caches chunk draw lists instead of rebuilding them every frame
+- skips terrain faces that point away from the camera
+- hides mobs, chests and signs behind walls (ray checks run on their own thread)
+- builds entity models on spare CPU cores
+- draws chests as baked block models
+- an optional Nvidium-style terrain path on NVIDIA cards (Vulkan)
+
+Distant terrain (LOD)
+- simplified terrain past your render distance, up to 256 chunks
+- stored on disk and uploaded to the GPU in small pieces, so it doesn't stutter
+
+World and loading
+- more chunk loads in flight at once, light updates processed on a time budget
+- faster redstone, mob AI, explosions, collisions and POI lookups (villagers, portals)
+- block entities with nothing to do stop ticking
+
+Other
+- the installer sets ZGC and a heap size based on your RAM, which removes most GC freezes
+- four presets (Off / Safe / Balanced / Max), and every optimization can be turned off on its own
+- settings in game: Options → Video Settings → Forza Optimizer
+- English, Ukrainian and Russian
+- if Sodium, Lithium, C2ME and similar mods are installed, the overlapping features step aside
+
+## Numbers
+
+Measured against vanilla on the same scenes, with the preset set to Off and then to Max. Values are medians of the
+CPU part of a frame, recorded with JFR. Your FPS gain depends on whether your PC is limited by the CPU or the GPU.
+
+| Scene | Vanilla | Forza Optimizer |
+|---|---:|---:|
+| 200 mobs and 800 block entities in view | 5.1 ms | 3.0 ms |
+| Mobs behind a wall | 4.9 ms | 2.9 ms |
+| Open terrain | 1.9 ms | 1.0 ms |
+| 400 chests and 400 signs in view | 3.4 ms | 2.3 ms |
+| Mob AI, 300 mobs, per tick | 3.73 ms | 2.88 ms |
+| Six teleports until everything is drawn | 68.3 s | 56.2 s |
+| GC pauses while flying over new terrain | up to 47 ms | under 1 ms |
+
+### Compared to OptiFine and Sodium
+
+This is a feature comparison, not a benchmark.
+
+| | Forza Optimizer | OptiFine | Sodium |
+|---|:---:|:---:|:---:|
+| Runs without Fabric or Forge | yes | yes | no |
+| Runs as a Fabric mod | yes | no | yes |
+| Installer for the official launcher and Legacy Launcher | yes | official only | no |
+| Desktop shortcut and updates from the app | yes | no | no |
+| Built-in distant terrain (LOD) | yes | no | separate mod |
+| Culls entities behind walls | yes | no | separate mod |
+| Redstone, mob AI and explosion optimizations | yes | no | Lithium |
+| Faster chunk loading | yes | no | C2ME |
+| Sets up the garbage collector and memory | yes | no | no |
+| Open source | yes | no | yes |
+
+What we don't have: shaders and OptiFine's cosmetic features (zoom, connected textures, custom skies).
+
+## The installer
+
+<p>
+<img src="docs/readme/installer.png" width="49%" alt="Installer, home page">
+<img src="docs/readme/installer-optimization.png" width="49%" alt="Installer, optimization page">
+</p>
+
+It finds the game folders of the official launcher and Legacy Launcher (Subfolders mode included). You choose
+Standalone (its own launcher profile), Fabric Mod, or both. It downloads Minecraft 26.3 and Fabric Loader if they're
+missing and checks them against Mojang's and Fabric's hashes. After installing, it puts a Forza Optimizer shortcut on
+the desktop and in the Start menu.
+
+On start it checks this repository's releases. When there's a newer one, it downloads the jar, verifies it (SHA-256,
+mod id, version, Minecraft version) and updates every folder that has the mod. Uninstalling leaves your worlds,
+settings and regular Minecraft alone.
+
+## Install
+
+1. Download `ForzaOptimizer-<version>-windows.zip` from [Releases](https://github.com/nikita-collab-coder/Forza-Optimizer/releases/latest) and unzip it.
+2. Close the Minecraft launcher and run `ForzaOptimizer-Setup-<version>.exe`.
+3. Pick a mode and the game folders, then click Install.
+4. In the launcher, choose "Forza Optimizer 26.3" or "Forza Optimizer (Fabric) 26.3" and press Play.
+
+You need Windows 10 or 11 and Minecraft: Java Edition 26.3. No admin rights and no separate Java install: the launcher
+brings Java 25 for this version. If the window doesn't open, install the Microsoft Edge WebView2 Runtime or run the
+installer with `-console`.
+
+Fabric only: put `forza-optimizer-<version>.jar` from the release into `.minecraft/mods` (Fabric Loader 0.20 or newer).
+
+## Building from source
+
+You need JDK 25, Go 1.24+ (only for the installer), and access to Mojang's servers, Maven Central and Fabric Meta.
 
 ```bash
 ./gradlew build
@@ -29,84 +142,33 @@ The plan, the reasoning for every optimization, and the Stage 1/2 reports are in
 ./gradlew runClient
 ```
 
-The dev run uses the `run/` directory (offline player `Dev`). To install into the official launcher (adds the
-`optimized-26.3` profile, copies the loader libraries and the mod into the Minecraft directory):
-
-```bash
-./gradlew installLauncherProfile
-```
-
-Use `-PminecraftDir=<path>` for a non-default Minecraft directory.
-
-The loader finds mods on the classpath (the installed profile ships the mod as a library, so it works whatever
-`--gameDir` a launcher passes, e.g. Legacy Launcher's "Subfolders") and in `<game dir>/optimized-mods` (dev run, extra
-mods). It never reads the shared `mods` folder, so the game directory can be shared with Fabric or NeoForge.
-
-## Windows installer
-
 ```bash
 ./gradlew windowsZip
 ```
 
-Produces `build/distributions/Optimized-<version>-windows.zip` with `Optimized-Setup-<version>.exe`, a Russian
-`Установка.txt` and `Удалить Optimized.cmd`. The installer is a single console executable (no Java, no admin rights)
-for the **official launcher and Legacy Launcher**. It installs into every game directory it finds: `%APPDATA%\.minecraft`
-and the `minecraft.gamedir` of Legacy Launcher (`%APPDATA%\.tlauncher\legacy.properties` or
-`...\.tlauncher\legacy\Minecraft\tl.properties`); if none is found it asks for a path. In each directory it:
-
-1. copies the launcher bundle (`gradlew launcherBundle`: version JSON with `inheritsFrom`, explicit `javaVersion` and
-   `family`, loader and mod libraries), verified by SHA-1, removing files of older versions;
-2. downloads vanilla Minecraft (version JSON and client jar, SHA-1 checked) if missing, once for all directories;
-3. copies the client jar as `versions/optimized-<mc>/optimized-<mc>.jar` — Legacy Launcher only lists versions that
-   have a jar next to the JSON;
-4. registers the profile in `launcher_profiles.json` and `launcher_profiles_microsoft_store.json` (whichever exist),
-   keeping all other profiles and settings, with a one-time `.optimized-backup` copy.
-
-Options: `-dir <path>` (only this directory), `-offline`, `-yes`, `-uninstall`. The executable is not code-signed, so SmartScreen warns on
-first start.
-
-## Settings: optimization strength
-
-In game: **Options → Video Settings → "Optimized: …"**. The screen has a preset ("Режим") and a switch per optimization,
-with tooltips. Live features apply immediately (FPS can be compared on the spot), the others after a restart.
-
-| Preset | Meaning |
+| Folder | Contents |
 |---|---|
-| `off` | everything off — vanilla behaviour, for comparison |
-| `safe` | only optimizations with a picture identical to vanilla |
-| `balanced` | plus practically invisible changes |
-| `aggressive` (default) | plus noticeable changes for FPS (e.g. hidden entities/block entities are not drawn) |
+| `build-logic/` | Gradle plugins: download and verify 26.3, run the game, build the launcher profile |
+| `loader/` | The loader: class loader, mod discovery, Mixin service, entry points |
+| `mod/` | The mod: one mixin set per optimization, config and settings screen, LOD, Fabric entry point |
+| `installer/` | The Windows installer (Go + WebView2) |
+| `docs/readme/` | Images used in this file |
 
-The same is stored in `<game dir>/config/optimized.properties`:
+Outputs: `mod/build/libs/optimized-<version>.jar` (also the Fabric mod) and
+`build/distributions/ForzaOptimizer-<version>-windows.zip`.
 
-```properties
-preset=aggressive
-feature.occlusion_culling=false
-```
+### Releasing
 
-Feature ids: see `mod/src/main/java/dev/optimized/mod/config/Feature.java`. For bisecting, a single mixin can still be
-removed with `mixin.<name>=false` (names relative to `dev.optimized.mod.mixin`).
+1. Bump `project_version` in `gradle.properties`, for example to `1.0.1`, and run `./gradlew build windowsZip`.
+2. Create a release tagged `v1.0.1`. Attach `optimized-1.0.1.jar` renamed to `forza-optimizer-1.0.1.jar`, and the installer zip.
+3. Installed copies of the app will offer the update on their next start.
 
-Debug switches (JVM properties): `-Doptimized.debug.timing=true` (per-phase frame timings and server timings —
-neighbour updates, mob AI, whole tick — in the log), `-Doptimized.debug.verifyDrawLists=true` (rebuilds cached chunk
-draw lists and compares with vanilla), `-Doptimized.debug.verifyModels=true` (rebuilds parallel-built entity models
-the vanilla way and compares the bytes), `-Doptimized.debug.faceCulling=true` (share of terrain quads drawn), `-Doptimized.debug.verifyExplosions=true`
-(recomputes cached explosion exposure the vanilla way and compares),
-`-Doptimized.debug.culling=true` (occlusion culling statistics). `-Doptimized.modelThreads=<n>` forces the number of
-helper threads for parallel model building (default: cores − 3, the feature is skipped below 2).
+The in-app update only replaces the mod jar. If the loader or the Minecraft version changes, ship a new installer too.
+The app refuses a jar built for another Minecraft version and points the player to the release page.
 
-Threads the mod adds: `Optimized-Models-N` (entity vertex building, only while a frame prepares entities) and
-`Optimized-Culling` (occlusion rays; reads only the opacity snapshots recorded by the chunk compiler, never the live
-world).
+## Contact
 
-## Benchmark
+Bug reports and ideas: [open an issue](https://github.com/nikita-collab-coder/Forza-Optimizer/issues).
+For collaboration, email [nikitafix805@gmail.com](mailto:nikitafix805@gmail.com).
 
-1. Create a world named `bench` (Creative, commands on), copy `tools/bench/datapack` to `run/saves/bench/datapacks/bench`,
-   then in game: `/reload`, `/function bench:setup` (once), `/function bench:camera`.
-2. Record with JFR while the camera is fixed, e.g. `jcmd <pid> JFR.start settings=profile duration=60s filename=run.jfr`
-   (start the client with `--jfrProfile` so that Minecraft's own `minecraft.ClientFps`/`minecraft.ServerTickTime` events are registered).
-3. Server-side scenes: `/function bench:rs_setup` then `bench:rs_cam` (a 48×48 redstone dust grid toggled every
-   4 ticks; `bench:rs_stop` stops it) and `/function bench:ai_setup` then `bench:ai_cam` (300 mobs with AI in a pen).
-   `/function bench:tnt_setup`, `bench:tnt_go` (600 primed TNT in one spot), `bench:tnt_reset`.
-   Run with `-Doptimized.debug.timing=true` and read the `Server timings` / `Explosions this tick` lines.
-4. `python3 tools/bench/analyze_jfr.py run.jfr` — FPS, MSPT, allocated bytes per thread, GC, top allocation sites and hot methods.
+<sub>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</sub>

@@ -22,6 +22,11 @@ type installResult struct {
 	FabricLoader string `json:"fabricLoader"`
 	// Conflicts lists other optimization mods found in the mods folders (some features give way to them).
 	Conflicts []string `json:"conflicts"`
+	// Shortcut is true if the Forza Optimizer shortcut was put on the desktop.
+	Shortcut bool `json:"shortcut"`
+	// Updated is the mod version an update installed, UpdatedFolders how many game folders got it.
+	Updated        string `json:"updated,omitempty"`
+	UpdatedFolders int    `json:"updatedFolders"`
 }
 
 // installAll installs the chosen modes into every target, then the mod settings (cfg; nil keeps the file as it is).

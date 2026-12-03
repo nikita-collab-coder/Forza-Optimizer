@@ -255,3 +255,9 @@ button.card:active:not(:disabled) { transform: scale(.995); }
 .row-check .row-tag { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); }
 .warn-box { margin-top: 18px; border-color: rgba(245, 158, 11, .45); background: rgba(245, 158, 11, .07); }
 .warn-box .icon { color: #f59e0b; }
+.update-box { margin-top: 18px; align-items: center; border-color: rgba(var(--accent-rgb), .45); background: rgba(var(--accent-rgb), .06); }
+.update-box .icon { color: var(--accent); }
+.update-box > div:nth-child(2) { flex: 1; }
+.update-actions { display: flex; gap: 10px; align-items: center; }
+.update-actions .btn { height: 46px; font-size: 16px; padding: 0 20px; }
+.update-line { margin-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

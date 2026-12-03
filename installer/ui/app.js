@@ -142,6 +142,7 @@ function renderHome() {
   $("#page-home").innerHTML = `
     <h1>${esc(t("home.welcome"))} <span class="accent">Forza Optimizer</span></h1>
     <p class="lead">${esc(t("home.subtitle", { mc: s.minecraft }))}</p>
+    ${updateBanner()}
     <h2>${esc(t("home.how"))}</h2>
     <div class="cards">
       ${modeCard("standalone", "monitor", ["bolt", "shield", "cube"])}
@@ -164,6 +165,20 @@ function renderHome() {
     renderHome();
   }));
   $("#install").addEventListener("click", startInstall);
+  const update = $("#update");
+  if (update) update.addEventListener("click", startUpdate);
+  const notes = $("#update-notes");
+  if (notes) notes.addEventListener("click", () => guarded(() => api.openLink("release")));
+}
+
+/** The "new version" box: shown when the update check found a newer release on GitHub. */
+function updateBanner() {
+  const s = ui.state, u = s.update;
+  if (!u || u.status !== "available") return "";
+  return `<div class="info update-box">${icon("download")}<div><b>${esc(t("upd.title", { v: u.latest }))}</b>
+      <div>${esc(t("upd.text", { cur: s.modVersion }))}</div></div>
+      <div class="update-actions"><button class="btn secondary" id="update-notes">${esc(t("upd.notes"))}</button>
+      <button class="btn" id="update" ${s.launcherRunning || s.busy ? "disabled" : ""}>${esc(t("upd.button"))}</button></div></div>`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -186,17 +201,24 @@ async function startInstall() {
   await runOperation("install", () => api.install({ dirs, modes, config: ui.config }), dirs.length, modes);
 }
 
+async function startUpdate() {
+  // every folder with the mod gets the update in the modes it already uses
+  const steps = ui.state.targets.filter(hasMod)
+    .reduce((n, x) => n + 2 + (x.installed ? 3 : 0) + (x.fabric ? 2 : 0), 1);
+  await runOperation("update", () => api.update(), 1, [], steps);
+}
+
 async function startUninstall(dirs) {
   await runOperation("uninstall", () => api.uninstall(dirs), dirs.length);
 }
 
-async function runOperation(op, start, folders, modes) {
+async function runOperation(op, start, folders, modes, steps) {
   showPage("home");
   const perFolder = op !== "install" ? 1 : 2 + (modes.includes("standalone") ? 3 : 0) + (modes.includes("fabric") ? 2 : 0);
-  ui.operation = { op, folders, modes: modes || [], stepsDone: 0, totalSteps: perFolder * folders };
+  ui.operation = { op, folders, modes: modes || [], stepsDone: 0, totalSteps: steps || perFolder * folders };
   document.body.classList.add("busy"); // the menu waits until the operation has finished
   showOverlay(`
-    <div class="progress-head"><div class="spinner"></div><h1 style="margin:0;font-size:30px">${esc(t(op === "install" ? "progress.installing" : "progress.removing"))}</h1></div>
+    <div class="progress-head"><div class="spinner"></div><h1 style="margin:0;font-size:30px">${esc(t({ install: "progress.installing", update: "progress.updating" }[op] || "progress.removing"))}</h1></div>
     <div class="bar"><i id="bar"></i></div>
     <div class="step-text" id="step-text"></div>
     <div class="log" id="log"></div>`);
@@ -243,7 +265,9 @@ async function finishOperation(op, e) {
   document.body.classList.remove("busy");
   $("#bar").style.width = "100%";
   const head = document.querySelector(".progress-head");
-  const title = e.ok ? t(op.op === "install" ? "progress.done" : "progress.removed") : t("progress.failed");
+  const r = e.result || {};
+  const title = !e.ok ? t("progress.failed")
+    : op.op === "install" ? t("progress.done") : op.op === "update" ? t("progress.updated", { v: r.updated }) : t("progress.removed");
   head.innerHTML = `<div class="result-icon ${e.ok ? "" : "fail"}">${icon(e.ok ? "check" : "close")}</div><h1 style="margin:0;font-size:30px">${esc(title)}</h1>`;
   const next = [];
   if (!e.ok) {
@@ -251,7 +275,7 @@ async function finishOperation(op, e) {
   } else if (op.op === "install") {
     $("#step-text").textContent = "";
     const s = ui.state;
-    const r = e.result || {};
+    if (r.shortcut) next.push(`<div>${esc(t("progress.next.shortcut"))}</div>`);
     if (op.modes.includes("standalone")) {
       if (r.profileAdded) next.push(`<div>${esc(t("progress.next.official", { profile: s.profileName }))}</div>`);
       next.push(`<div>${esc(t("progress.next.legacy", { id: s.profileId }))}</div>`);
@@ -261,6 +285,10 @@ async function finishOperation(op, e) {
       next.push(`<div>${esc(t("progress.next.fabric", { profile: s.fabricName, id: r.fabricLoader || s.fabricProfile }))}</div>`);
       if (r.conflicts && r.conflicts.length) next.push(`<div class="warn">${esc(t("home.conflicts.text", { mods: r.conflicts.join(", ") }))}</div>`);
     }
+  } else if (op.op === "update") {
+    $("#step-text").textContent = r.updatedFolders > 0 ? t("progress.updatedText", { v: r.updated, n: r.updatedFolders })
+      : t("progress.updatedNone", { v: r.updated });
+    if (r.conflicts && r.conflicts.length) next.push(`<div class="warn">${esc(t("home.conflicts.text", { mods: r.conflicts.join(", ") }))}</div>`);
   } else {
     $("#step-text").textContent = t("progress.removedText");
   }
@@ -477,9 +505,18 @@ function renderAbout() {
     <div class="about"><div class="logo">${document.querySelector(".brand .logo").innerHTML}</div>
       <div><div style="font-size:30px;font-weight:700">Forza Optimizer</div>
         <div class="muted" style="margin-top:6px">${esc(t("about.version", { v: s.version, m: s.modVersion, mc: s.minecraft }))}</div>
+        <div class="muted update-line">${esc(updateLine(s.update))} <button class="link-btn" id="open-releases">${esc(t("upd.releases"))}</button></div>
         <p>${esc(t("about.text"))}</p>
         <div class="chips" style="justify-content:flex-start"><span class="chip">${icon("bolt")}${esc(t("about.h1"))}</span><span class="chip">${icon("layers")}${esc(t("about.h2"))}</span><span class="chip">${icon("rocket")}${esc(t("about.h3"))}</span></div>
         <div class="legal">${esc(t("about.legal"))}<br>${esc(t("about.font"))}</div></div></div>`;
+  $("#open-releases").addEventListener("click", () => guarded(() => api.openLink("releases")));
+}
+
+function updateLine(u) {
+  if (!u || u.status === "checking") return t("upd.checking");
+  if (u.status === "error") return t("upd.error", { e: u.error });
+  if (u.status === "available") return t("upd.title", { v: u.latest });
+  return u.latest ? t("upd.latest", { v: u.latest }) : t("upd.none");
 }
 
 // ---------------------------------------------------------------------------------------------------------------

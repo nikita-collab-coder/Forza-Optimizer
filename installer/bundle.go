@@ -17,6 +17,8 @@ type bundleFile struct {
 	Path string `json:"path"`
 	SHA1 string `json:"sha1"`
 	Size int64  `json:"size"`
+	// data replaces the embedded file (a downloaded mod update and the version JSON naming it).
+	data []byte
 }
 
 type bundle struct {
@@ -25,7 +27,7 @@ type bundle struct {
 	ProfileName   string `json:"profileName"`
 	ModsDirectory string `json:"modsDirectory"`
 	// Family is the Legacy Launcher "Subfolders" group: with that option the game runs in home/<family>.
-	Family string `json:"family"`
+	Family        string `json:"family"`
 	LoaderLibrary string `json:"loaderLibrary"`
 	ModLibrary    string `json:"modLibrary"`
 	Vanilla       struct {
@@ -35,6 +37,8 @@ type bundle struct {
 	} `json:"vanilla"`
 	Files  []bundleFile `json:"files"`
 	Fabric fabricInfo   `json:"fabric"`
+	// ModVersion is the version of the mod that gets installed: the embedded one or a downloaded update.
+	ModVersion string `json:"-"`
 }
 
 // fabricInfo describes the "Fabric Mod" option: the Fabric Loader launcher profile shipped in the bundle (installed
@@ -61,14 +65,22 @@ func loadBundle() (*bundle, error) {
 		b.Fabric.ProfileID == "" || b.Fabric.ModJarName == "" {
 		return nil, Terr("bundle.incomplete")
 	}
+	lib, err := parseLibraryPath(b.ModLibrary)
+	if err != nil {
+		return nil, err
+	}
+	b.ModVersion = lib.version
 	return &b, nil
 }
 
 // readBundleFile returns an embedded file after checking it against the manifest.
 func readBundleFile(f bundleFile) ([]byte, error) {
-	data, err := fs.ReadFile(bundleFS, "bundle/"+f.Path)
-	if err != nil {
-		return nil, err
+	data := f.data
+	if data == nil {
+		var err error
+		if data, err = fs.ReadFile(bundleFS, "bundle/"+f.Path); err != nil {
+			return nil, err
+		}
 	}
 	if sum := sha1Hex(data); sum != f.SHA1 || int64(len(data)) != f.Size {
 		return nil, Terr("bundle.fileCorrupt", f.Path, sum, f.SHA1)

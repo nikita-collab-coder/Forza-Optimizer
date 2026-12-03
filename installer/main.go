@@ -19,6 +19,7 @@ func main() {
 	yes := flag.Bool("yes", false, "do not ask questions or wait for Enter at the end")
 	remove := flag.Bool("uninstall", false, "remove Forza Optimizer")
 	offline := flag.Bool("offline", false, "do not download Minecraft (the launcher will)")
+	update := flag.Bool("update", false, "download the newest Forza Optimizer release from GitHub before installing")
 	flag.Bool("console", false, "install in the console instead of the window")
 	uiDev := flag.String("ui-dev", "", "serve the window to a browser on this address (development)")
 	flag.Parse()
@@ -31,6 +32,9 @@ func main() {
 	if err != nil {
 		attachConsole()
 		os.Exit(fail(T("bundle.broken", err)))
+	}
+	if b, err = withDownloadedUpdate(b); err != nil {
+		startupNotes = append(startupNotes, T("note.updateDropped", err))
 	}
 
 	if *uiDev != "" {
@@ -46,7 +50,7 @@ func main() {
 
 	attachConsole()
 	setupConsole()
-	code := run(b, *dirFlag, *yes, *remove, *offline)
+	code := run(b, *dirFlag, *yes, *remove, *offline, *update)
 	if !*yes {
 		fmt.Print(T("cli.pressEnter"))
 		bufio.NewReader(os.Stdin).ReadString('\n')
@@ -54,8 +58,30 @@ func main() {
 	os.Exit(code)
 }
 
-func run(b *bundle, dirFlag string, yes, remove, offline bool) int {
-	fmt.Println(T("cli.title", b.BundleVersion, b.Vanilla.ID))
+// startupNotes are problems found before the window or the console run starts (shown with the folder notes).
+var startupNotes []string
+
+func run(b *bundle, dirFlag string, yes, remove, offline, update bool) int {
+	for _, note := range startupNotes {
+		fmt.Println(note)
+	}
+	if update && !remove {
+		state := checkForUpdate(b.ModVersion)
+		switch state.Status {
+		case "error":
+			return fail(state.Error)
+		case "available":
+			fmt.Println(T("cli.updateFound", state.Latest))
+			updated, err := downloadModUpdate(b, state.release)
+			if err != nil {
+				return fail(err.Error())
+			}
+			b = updated
+		default:
+			fmt.Println(T("cli.upToDate", b.ModVersion))
+		}
+	}
+	fmt.Println(T("cli.title", b.ModVersion, b.Vanilla.ID))
 	fmt.Println(T("cli.supported"))
 	fmt.Println()
 
@@ -85,6 +111,7 @@ func run(b *bundle, dirFlag string, yes, remove, offline bool) int {
 	if err != nil {
 		return fail(err.Error())
 	}
+	installShortcuts()
 	fmt.Println()
 	fmt.Println(T("cli.done"))
 	if result.ProfileAdded {

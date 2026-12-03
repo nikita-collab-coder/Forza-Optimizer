@@ -3,12 +3,12 @@ package main
 import (
 	"errors"
 	"os"
-	"sync/atomic"
-	"time"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // app is what the window talks to. Every exported-by-name method below is callable from ui/app.js (see
@@ -26,6 +26,36 @@ type app struct {
 	// never waits for it).
 	launcherWatch sync.Once
 	launcher      atomic.Value // string: image name of the running launcher, "" if none
+
+	// updateWatch starts the check for a newer release once; its answer is shown by State.
+	updateWatch sync.Once
+	update      atomic.Pointer[updateState]
+}
+
+// bundleNow returns what gets installed: the embedded bundle, with the mod replaced once an update is downloaded.
+func (a *app) bundleNow() *bundle {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.b
+}
+
+func (a *app) setBundle(b *bundle) {
+	a.mu.Lock()
+	a.b = b
+	a.mu.Unlock()
+}
+
+// updateCached returns the state of the update check, starting it in the background on the first call.
+func (a *app) updateCached() updateState {
+	a.updateWatch.Do(func() {
+		a.update.Store(&updateState{Status: "checking"})
+		current := a.bundleNow().ModVersion
+		go func() {
+			state := checkForUpdate(current)
+			a.update.Store(&state)
+		}()
+	})
+	return *a.update.Load()
 }
 
 // runningLauncherCached returns the last known launcher state, refreshed every few seconds in the background.
@@ -95,7 +125,7 @@ type targetDTO struct {
 	FabricLoader string `json:"fabricLoader"`
 	// Conflicts are other optimization mods in the folder's mods directory.
 	Conflicts []string `json:"conflicts"`
-	Custom    bool   `json:"custom"`
+	Custom    bool     `json:"custom"`
 }
 
 type stateDTO struct {
@@ -119,6 +149,7 @@ type stateDTO struct {
 	Presets         []string     `json:"presets"`
 	LodDistances    []int        `json:"lodDistances"`
 	Themes          []string     `json:"themes"`
+	Update          updateState  `json:"update"`
 }
 
 // targets returns the detected game folders plus the ones the user added.
@@ -144,10 +175,10 @@ func (a *app) targets() ([]target, []string) {
 // installedState tells whether a game folder has this version of the mod ("current"), another one ("older") or
 // none (""), and which version is there. Versions are the folder names of the mod's library
 // (libraries/<group>/<artifact>/<version>/); the earliest versions kept the mod in the mods folder instead.
-func (a *app) installedState(dir string) (string, string) {
-	library := filepath.Join(dir, "libraries", filepath.FromSlash(a.b.ModLibrary))
+func (a *app) installedState(b *bundle, dir string) (string, string) {
+	library := filepath.Join(dir, "libraries", filepath.FromSlash(b.ModLibrary))
 	if exists(library) {
-		return "current", a.b.BundleVersion
+		return "current", b.ModVersion
 	}
 	artifactDir := filepath.Dir(filepath.Dir(library))
 	if entries, err := os.ReadDir(artifactDir); err == nil {
@@ -157,39 +188,40 @@ func (a *app) installedState(dir string) (string, string) {
 			}
 		}
 	}
-	if exists(filepath.Join(dir, "versions", a.b.ProfileID, a.b.ProfileID+".json")) || len(oldModJars(a.b, dir)) > 0 {
+	if exists(filepath.Join(dir, "versions", b.ProfileID, b.ProfileID+".json")) || len(oldModJars(b, dir)) > 0 {
 		return "older", ""
 	}
 	return "", ""
 }
 
 func (a *app) State() stateDTO {
+	b := a.bundleNow()
+	update := a.updateCached()
 	targets, notes := a.targets()
 	dtos := make([]targetDTO, 0, len(targets))
 	for _, t := range targets {
-		installed, installedVersion := a.installedState(t.Dir)
-		fabric, fabricVersion := fabricState(a.b, t.Dir)
+		installed, installedVersion := a.installedState(b, t.Dir)
+		fabric, fabricVersion := fabricState(b, t.Dir)
 		conflicts := conflictingModsIn(t.Dir)
 		if conflicts == nil {
 			conflicts = []string{}
 		}
 		dtos = append(dtos, targetDTO{Dir: t.Dir, Launchers: t.Launchers, Installed: installed, Version: installedVersion,
-			Fabric: fabric, FabricVersion: fabricVersion, FabricLoader: fabricLoaderProfile(a.b, t.Dir), Conflicts: conflicts,
+			Fabric: fabric, FabricVersion: fabricVersion, FabricLoader: fabricLoaderProfile(b, t.Dir), Conflicts: conflicts,
 			Custom: t.has(labelManual)})
 	}
 	a.mu.Lock()
 	busy := a.busy
 	a.mu.Unlock()
-	if notes == nil {
-		notes = []string{}
-	}
+	notes = append(append([]string{}, startupNotes...), notes...)
 	return stateDTO{
-		Version: version, ModVersion: a.b.BundleVersion, Minecraft: a.b.Vanilla.ID,
-		ProfileName: a.b.ProfileName, ProfileID: a.b.ProfileID, FabricProfile: a.b.Fabric.ProfileID, FabricName: a.b.Fabric.ProfileName,
+		Version: version, ModVersion: b.ModVersion, Minecraft: b.Vanilla.ID,
+		ProfileName: b.ProfileName, ProfileID: b.ProfileID, FabricProfile: b.Fabric.ProfileID, FabricName: b.Fabric.ProfileName,
 		Language: language(), LanguageSetting: a.prefs.Language, Theme: a.prefs.Theme,
 		Panorama: a.prefs.Panorama, Offline: a.prefs.Offline,
 		Targets: dtos, Notes: notes, LauncherRunning: a.runningLauncherCached(), Busy: busy,
 		Features: modFeatures, Presets: presets, LodDistances: lodDistances, Themes: themes,
+		Update: update,
 	}
 }
 
@@ -240,7 +272,8 @@ func (a *app) SetPrefs(u prefsUpdate) (prefsResult, error) {
 
 // LoadConfig returns the mod settings of a game folder (defaults when it has none yet).
 func (a *app) LoadConfig(dir string) (*modConfig, error) {
-	return loadModConfig(configFiles(a.b, dir)[0])
+	b := a.bundleNow()
+	return loadModConfig(configFiles(b, dir)[0])
 }
 
 // SaveConfig writes the mod settings into the given game folders.
@@ -251,8 +284,9 @@ func (a *app) SaveConfig(dirs []string, cfg modConfig) error {
 	if err := cfg.validate(); err != nil {
 		return err
 	}
+	b := a.bundleNow()
 	for _, dir := range dirs {
-		for _, file := range configFiles(a.b, dir) {
+		for _, file := range configFiles(b, dir) {
 			if err := cfg.save(file); err != nil {
 				return err
 			}
@@ -297,8 +331,12 @@ func (a *app) Install(req installRequest) error {
 			return err
 		}
 	}
+	b := a.bundleNow()
 	return a.background("install", func() (*installResult, error) {
-		result, err := installAll(a.b, targets, hasMode(req.Modes, modeStandalone), hasMode(req.Modes, modeFabric), a.prefs.Offline, req.Config)
+		result, err := installAll(b, targets, hasMode(req.Modes, modeStandalone), hasMode(req.Modes, modeFabric), a.prefs.Offline, req.Config)
+		if err == nil {
+			result.Shortcut = installShortcuts()
+		}
 		return &result, err
 	})
 }
@@ -321,8 +359,53 @@ func (a *app) Uninstall(dirs []string) error {
 	if a.runningLauncherCached() != "" {
 		return Terr("err.launcherOpen")
 	}
+	b := a.bundleNow()
 	return a.background("uninstall", func() (*installResult, error) {
-		return nil, uninstallAll(a.b, targets)
+		return nil, uninstallAll(b, targets)
+	})
+}
+
+// Update downloads the newer release found by the update check and installs it into every folder that has the mod,
+// in the modes each folder uses. Folders without the mod get it with their next installation.
+func (a *app) Update() error {
+	state := a.updateCached()
+	if state.Status != "available" {
+		return Terr("err.noUpdate")
+	}
+	if a.runningLauncherCached() != "" {
+		return Terr("err.launcherOpen")
+	}
+	b := a.bundleNow()
+	all, _ := a.targets()
+	return a.background("update", func() (*installResult, error) {
+		out.step(1, 1, T("step.update", state.Latest))
+		updated, err := downloadModUpdate(b, state.release)
+		if err != nil {
+			return nil, err
+		}
+		a.setBundle(updated)
+		a.update.Store(&updateState{Status: "none", Latest: state.Latest, Page: state.Page})
+		out.log(T("log.updateReady", state.Latest))
+		result := installResult{Conflicts: []string{}, Updated: state.Latest}
+		for _, t := range all {
+			standalone, _ := a.installedState(b, t.Dir)
+			fabric, _ := fabricState(b, t.Dir)
+			if standalone == "" && fabric == "" {
+				continue
+			}
+			r, err := installAll(updated, []target{t}, standalone != "", fabric != "", a.prefs.Offline, nil)
+			if err != nil {
+				return &result, err
+			}
+			result.UpdatedFolders++
+			result.ProfileAdded = result.ProfileAdded || r.ProfileAdded
+			result.FabricProfileAdded = result.FabricProfileAdded || r.FabricProfileAdded
+			result.LegacyMissingJar = append(result.LegacyMissingJar, r.LegacyMissingJar...)
+			for _, c := range r.Conflicts {
+				result.Conflicts = appendUnique(result.Conflicts, c)
+			}
+		}
+		return &result, nil
 	})
 }
 
@@ -409,6 +492,10 @@ func (a *app) OpenFolder(dir string) error {
 func (a *app) OpenLink(name string) error {
 	links := map[string]string{
 		"webview2": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+		"releases": releasePagePrefix + "latest",
+	}
+	if page := a.updateCached().Page; page != "" {
+		links["release"] = page // checked by latestRelease to be a page of the project's releases
 	}
 	url, ok := links[name]
 	if !ok {
@@ -431,6 +518,7 @@ func (a *app) apiMethods() map[string]any {
 		"saveConfig":     a.SaveConfig,
 		"install":        a.Install,
 		"uninstall":      a.Uninstall,
+		"update":         a.Update,
 		"poll":           a.Poll,
 		"addFolder":      a.AddFolder,
 		"removeFolder":   a.RemoveFolder,
