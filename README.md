@@ -6,7 +6,7 @@
 
 A performance mod for Minecraft: Java Edition 26.3, with its own small loader and a Windows installer.
 
-<img src="docs/readme/promo.gif" width="720" alt="Forza Optimizer trailer">
+<img src="docs/readme/trailer.gif" width="720" alt="Forza Optimizer trailer">
 
 [Download](https://github.com/nikita-collab-coder/Forza-Optimizer/releases/latest) ·
 [What it does](#what-it-does) ·
