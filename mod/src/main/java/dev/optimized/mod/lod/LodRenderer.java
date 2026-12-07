@@ -19,6 +19,7 @@ import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.optimized.mod.config.Feature;
 import dev.optimized.mod.config.OptimizedConfig;
+import dev.optimized.mod.render.FogCulling;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.BindGroupLayouts;
@@ -26,7 +27,6 @@ import net.minecraft.client.renderer.DynamicGpuData;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.attribute.EnvironmentAttributes;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -164,6 +164,18 @@ public final class LodRenderer {
         }
     }
 
+    /**
+     * What the quadtree walk depends on. The choice of nodes depends on the camera only horizontally, and moving within
+     * one block cannot change it visibly (detail steps start 512 blocks out; real chunks reach a chunk past the render
+     * distance). The frustum test and the camera offsets are still done every frame.
+     */
+    private record WalkKey(LodStore store, long changes, int blockX, int blockZ, double innerRadius, double outerRadius, double zoom,
+                           long meshesVersion) {
+    }
+
+    private record Selected(int level, int nx, int nz, RegionMesh mesh) {
+    }
+
     private record Draw(GpuBuffer buffer, int quads, boolean textured) {
     }
 
@@ -178,6 +190,15 @@ public final class LodRenderer {
     private @Nullable GpuBuffer indexBuffer;
     private @Nullable IndexType indexType;
     private int pending;
+    /** Bumped whenever a mesh is replaced or dropped: a remembered walk is reused only while this stays the same. */
+    private long meshesVersion;
+    /** Inputs of the last complete quadtree walk, or null if it must be walked again (see {@link #prepare}). */
+    private @Nullable WalkKey lastWalk;
+    /** Nodes the last walk chose to draw (before the frustum test), and every mesh it kept in use. */
+    private final List<Selected> selected = new ArrayList<>();
+    private final List<RegionMesh> touched = new ArrayList<>();
+    /** Set during a walk when a mesh is out of date: builds are still to come, so the walk is not remembered. */
+    private boolean walkIncomplete;
     /** Debug counters since the last debug line. */
     private int debugBuilds;
     private long debugUploadedBytes;
@@ -230,15 +251,31 @@ public final class LodRenderer {
         Traversal t = new Traversal(store, camera, camX, camY, camZ, innerRadius, outerRadius, level.getMinY(), level.getHeight(),
                 // with a spyglass (or any narrower field of view) distant terrain looks closer: detail follows the on-screen size
                 Math.max(1.0, Math.abs(camera.projectionMatrix.m11()) / DEFAULT_PROJECTION_SCALE));
-        int rootBlocks = regionBlocks << MAX_LEVEL;
-        int r0x = Math.floorDiv((int) Math.floor(camX - outerRadius), rootBlocks);
-        int r1x = Math.floorDiv((int) Math.floor(camX + outerRadius), rootBlocks);
-        int r0z = Math.floorDiv((int) Math.floor(camZ - outerRadius), rootBlocks);
-        int r1z = Math.floorDiv((int) Math.floor(camZ + outerRadius), rootBlocks);
-        for (int nz = r0z; nz <= r1z; nz++) {
-            for (int nx = r0x; nx <= r1x; nx++) {
-                this.visit(t, MAX_LEVEL, nx, nz);
+        WalkKey key = new WalkKey(store, t.changes, (int) Math.floor(camX), (int) Math.floor(camZ), innerRadius, outerRadius, t.zoom,
+                this.meshesVersion);
+        if (key.equals(this.lastWalk) && this.built.isEmpty() && this.uploads.isEmpty() && this.pending == 0) {
+            // nothing the walk depends on changed: draw the same nodes again
+            for (RegionMesh mesh : this.touched) {
+                mesh.lastUsedFrame = this.frame;
             }
+            for (Selected node : this.selected) {
+                this.emit(t, node.level, node.nx, node.nz, node.mesh);
+            }
+        } else {
+            this.selected.clear();
+            this.touched.clear();
+            this.walkIncomplete = false;
+            int rootBlocks = regionBlocks << MAX_LEVEL;
+            int r0x = Math.floorDiv((int) Math.floor(camX - outerRadius), rootBlocks);
+            int r1x = Math.floorDiv((int) Math.floor(camX + outerRadius), rootBlocks);
+            int r0z = Math.floorDiv((int) Math.floor(camZ - outerRadius), rootBlocks);
+            int r1z = Math.floorDiv((int) Math.floor(camZ + outerRadius), rootBlocks);
+            for (int nz = r0z; nz <= r1z; nz++) {
+                for (int nx = r0x; nx <= r1x; nx++) {
+                    this.visit(t, MAX_LEVEL, nx, nz);
+                }
+            }
+            this.lastWalk = this.walkIncomplete ? null : key;
         }
         int maxQuads = t.maxQuads;
         this.dropUnusedMeshes();
@@ -251,6 +288,11 @@ public final class LodRenderer {
                     this.draws.size(), quads, this.regions.size(), this.pending, this.uploads.size(), this.debugBuilds, this.debugUploadedBytes >> 10);
             this.debugBuilds = 0;
             this.debugUploadedBytes = 0;
+        }
+        if (FogCulling.cullDistance(camera.fogData) <= innerRadius) {
+            // feature fog_culling: all distant terrain is inside opaque fog; the walk above still keeps its meshes
+            this.draws.clear();
+            this.transforms.clear();
         }
         if (this.draws.isEmpty()) {
             return;
@@ -408,6 +450,10 @@ public final class LodRenderer {
             mesh.dataCheckedAt = t.changes;
         }
         mesh.lastUsedFrame = this.frame;
+        this.touched.add(mesh);
+        if (mesh.version != version) {
+            this.walkIncomplete = true;
+        }
         if (mesh.version != version && !mesh.pending && this.pending < MAX_PENDING) {
             mesh.pending = true;
             this.pending++;
@@ -435,8 +481,16 @@ public final class LodRenderer {
         return sum;
     }
 
+    /** The walk chose this node: remembered for reuse, then drawn. */
     private void drawNode(Traversal t, int level, int nx, int nz, RegionMesh mesh) {
         mesh.lastUsedFrame = this.frame;
+        this.touched.add(mesh);
+        this.selected.add(new Selected(level, nx, nz, mesh));
+        this.emit(t, level, nx, nz, mesh);
+    }
+
+    /** Adds the node's draw if it has geometry and is inside the view. */
+    private void emit(Traversal t, int level, int nx, int nz, RegionMesh mesh) {
         if (mesh.buffer == null || mesh.quads == 0) {
             return;
         }
@@ -539,6 +593,7 @@ public final class LodRenderer {
         this.pending--;
         mesh.pending = false;
         mesh.version = version;
+        this.meshesVersion++;
         if (mesh.buffer != null) {
             mesh.buffer.close();
         }
@@ -557,6 +612,7 @@ public final class LodRenderer {
                     mesh.buffer.close();
                 }
                 it.remove();
+                this.meshesVersion++;
             }
         }
     }
@@ -568,6 +624,10 @@ public final class LodRenderer {
             }
         }
         this.regions.clear();
+        this.meshesVersion++;
+        this.lastWalk = null;
+        this.selected.clear();
+        this.touched.clear();
         for (Upload upload : this.uploads) {
             upload.discard();
             this.pending--;

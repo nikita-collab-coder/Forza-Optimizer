@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Lang {
     private static final String FALLBACK = "en_us";
+    private static final String GAME_PREFIX = "game.";
     private static final Map<String, Map<String, String>> TABLES = new ConcurrentHashMap<>();
 
     private Lang() {
@@ -40,6 +41,23 @@ public final class Lang {
 
     public static Component c(String key, Object... args) {
         return Component.literal(t(key, args));
+    }
+
+    /**
+     * Texts the game translates itself (key names in Controls), for one of the game's language codes: the entries
+     * {@code game.<translation key>} of that language's file, or none for languages the mod has no file for.
+     */
+    public static Map<String, String> gameTexts(String languageCode) {
+        if (!languageCode.equals(FALLBACK) && !languageCode.equals("uk_ua") && !languageCode.equals("ru_ru")) {
+            return Map.of();
+        }
+        Map<String, String> texts = new HashMap<>();
+        table(languageCode).forEach((key, text) -> {
+            if (key.startsWith(GAME_PREFIX)) {
+                texts.put(key.substring(GAME_PREFIX.length()), text);
+            }
+        });
+        return texts;
     }
 
     private static String languageFile() {

@@ -46,9 +46,12 @@ Most of the work goes into the client frame and the world tick, plus loading new
 Rendering
 - caches chunk draw lists instead of rebuilding them every frame
 - skips terrain faces that point away from the camera
-- hides mobs, chests and signs behind walls (ray checks run on their own thread)
+- hides mobs, chests and signs behind walls (ray checks run on their own thread), and particles in hidden parts of the
+  world
+- skips what fog hides: under water, in lava, in the Nether, with blindness
+- skips leaf faces deep inside tree crowns
 - builds entity models on spare CPU cores
-- draws chests as baked block models
+- draws closed chests and shulker boxes as baked block models
 - an optional Nvidium-style terrain path on NVIDIA cards (Vulkan)
 
 Distant terrain (LOD)
@@ -57,13 +60,26 @@ Distant terrain (LOD)
 
 World and loading
 - more chunk loads in flight at once, light updates processed on a time budget
+- network packets with new chunks are handled within a time budget per frame, so flying over new terrain stutters less
 - faster redstone, mob AI, explosions, collisions and POI lookups (villagers, portals)
-- block entities with nothing to do stop ticking
+- block entities with nothing to do stop ticking (furnaces, campfires, brewing stands, crafters)
+- faster world generation and world loading: the terrain noise and the stronghold search do less work, and the world
+  generates exactly as in vanilla
+- Save and Quit returns to the menu at once while the world finishes saving in the background
+
+Shaders and zoom
+- screen shaders built in: Vivid, Sharpen (contrast-adaptive), Ambient occlusion (from the depth buffer), Cinematic
+- your own shaders in the `shaderpacks` folder: the game's post effect format (`post_effect/*.json` + GLSL), switched
+  live in Options → Optimizer → Shaders. OptiFine and Iris shader packs don't work: they need a different renderer
+- zoom on C like OptiFine: mouse wheel changes the zoom, optional smooth camera, the key can be changed in Controls
+- dynamic lights (experimental, off by default): a torch in your hand, dropped glowing items and burning mobs light up
+  the blocks around them
 
 Other
-- the installer sets ZGC and a heap size based on your RAM, which removes most GC freezes
+- the installer sets ZGC, compact object headers and a heap size based on your RAM, which removes most GC freezes and
+  uses less memory
 - four presets (Off / Safe / Balanced / Max), and every optimization can be turned off on its own
-- settings in game: Options → Video Settings → Forza Optimizer
+- settings in game: Options → Optimizer
 - English, Ukrainian and Russian
 - if Sodium, Lithium, C2ME and similar mods are installed, the overlapping features step aside
 
@@ -97,9 +113,12 @@ This is a feature comparison, not a benchmark.
 | Redstone, mob AI and explosion optimizations | yes | no | Lithium |
 | Faster chunk loading | yes | no | C2ME |
 | Sets up the garbage collector and memory | yes | no | no |
+| Zoom | yes | yes | separate mod |
+| Shaders | screen effects only | yes | Iris |
 | Open source | yes | no | yes |
 
-What we don't have: shaders and OptiFine's cosmetic features (zoom, connected textures, custom skies).
+What we don't have: OptiFine/Iris shader packs (shadows, waving plants) and OptiFine's other cosmetic features
+(connected textures, custom skies). Dynamic lights are built in as an experimental option.
 
 ## The installer
 

@@ -169,13 +169,20 @@ abstract class LevelRendererDrawListMixin {
         if (!(mesh instanceof SectionSliceCache cache)) {
             return original.call(dispatcher, mesh, layer);
         }
-        long generation = TerrainBufferGeneration.current();
-        Object cached = cache.optimized$cachedSlice(layer.ordinal(), generation);
+        long epoch = TerrainBufferGeneration.epoch();
+        Object cached = cache.optimized$cachedSlice(layer.ordinal(), epoch);
         if (cached != null) {
-            return cached == SectionSliceCache.NO_SLICE ? null : (SectionRenderDispatcher.RenderSectionBufferSlice) cached;
+            SectionRenderDispatcher.RenderSectionBufferSlice slice = cached == SectionSliceCache.NO_SLICE ? null : (SectionRenderDispatcher.RenderSectionBufferSlice) cached;
+            if (ChunkDrawListCache.VERIFY) {
+                SectionRenderDispatcher.RenderSectionBufferSlice fresh = original.call(dispatcher, mesh, layer);
+                if (!java.util.Objects.equals(fresh, slice)) {
+                    OPTIMIZED$LOGGER.error("Cached section slice differs: layer {}, cached {}, actual {}", layer, slice, fresh);
+                }
+            }
+            return slice;
         }
         SectionRenderDispatcher.RenderSectionBufferSlice slice = original.call(dispatcher, mesh, layer);
-        cache.optimized$cacheSlice(layer.ordinal(), generation, slice);
+        cache.optimized$cacheSlice(layer.ordinal(), epoch, slice);
         return slice;
     }
 }

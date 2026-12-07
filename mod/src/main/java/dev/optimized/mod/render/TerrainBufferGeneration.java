@@ -9,6 +9,12 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class TerrainBufferGeneration {
     private static final AtomicLong GENERATION = new AtomicLong();
+    /**
+     * Changes only when a terrain buffer is closed (all its allocations dropped at once). Between two such events an
+     * allocation of a mesh only changes through that mesh's own upload or free, which invalidate its cached slices
+     * directly ({@code SectionSliceCache#optimized$invalidateSlices}).
+     */
+    private static final AtomicLong EPOCH = new AtomicLong();
 
     private TerrainBufferGeneration() {
     }
@@ -19,5 +25,13 @@ public final class TerrainBufferGeneration {
 
     public static void bump() {
         GENERATION.incrementAndGet();
+    }
+
+    public static long epoch() {
+        return EPOCH.get();
+    }
+
+    public static void bumpEpoch() {
+        EPOCH.incrementAndGet();
     }
 }

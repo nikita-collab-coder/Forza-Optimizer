@@ -16,8 +16,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Per-mesh data of the mod: the cache of the buffer slices of each layer, valid for one
- * {@code TerrainBufferGeneration} value (feature {@code chunk_draw_lists}), and the facing groups of each layer taken
+ * Per-mesh data of the mod: the cache of the buffer slices of each layer, valid until this mesh's allocations change
+ * (see {@link SectionSliceCache}; feature {@code chunk_draw_lists}), and the facing groups of each layer taken
  * over from the compile results (feature {@code face_culling}).
  */
 @Mixin(CompiledSectionMesh.class)
@@ -27,7 +27,7 @@ abstract class CompiledSectionMeshMixin implements SectionSliceCache, SectionFac
 
     // No initialiser (see LevelRendererDrawListMixin): validity is decided by optimized$slices != null.
     @Unique
-    private long optimized$sliceGeneration;
+    private long optimized$sliceEpoch;
 
     @Unique
     private FacingRanges @Nullable [] optimized$facings;
@@ -39,18 +39,23 @@ abstract class CompiledSectionMeshMixin implements SectionSliceCache, SectionFac
     }
 
     @Override
-    public Object optimized$cachedSlice(int layer, long generation) {
+    public Object optimized$cachedSlice(int layer, long epoch) {
         Object[] slices = this.optimized$slices;
-        return slices != null && this.optimized$sliceGeneration == generation ? slices[layer] : null;
+        return slices != null && this.optimized$sliceEpoch == epoch ? slices[layer] : null;
     }
 
     @Override
-    public void optimized$cacheSlice(int layer, long generation, SectionRenderDispatcher.RenderSectionBufferSlice slice) {
-        if (this.optimized$slices == null || this.optimized$sliceGeneration != generation) {
+    public void optimized$cacheSlice(int layer, long epoch, SectionRenderDispatcher.RenderSectionBufferSlice slice) {
+        if (this.optimized$slices == null || this.optimized$sliceEpoch != epoch) {
             this.optimized$slices = new Object[Layers.count()];
-            this.optimized$sliceGeneration = generation;
+            this.optimized$sliceEpoch = epoch;
         }
         this.optimized$slices[layer] = slice != null ? slice : NO_SLICE;
+    }
+
+    @Override
+    public void optimized$invalidateSlices() {
+        this.optimized$slices = null;
     }
 
     @Override

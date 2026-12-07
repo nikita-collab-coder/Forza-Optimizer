@@ -5,14 +5,20 @@ import dev.optimized.mod.config.Feature;
 import dev.optimized.mod.config.OptimizedConfig;
 import dev.optimized.mod.config.Preset;
 import dev.optimized.mod.lang.Lang;
+import dev.optimized.mod.shader.ShaderPacks;
+import dev.optimized.mod.zoom.Zoom;
+import com.mojang.blaze3d.Blaze3D;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.OptionsSubScreen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -74,6 +80,8 @@ public final class OptimizedSettingsScreen extends OptionsSubScreen {
                     this.refresh();
                 }));
 
+        this.addShaderOptions();
+
         this.list.addHeader(Lang.c("screen.features"));
         for (Feature feature : Feature.values()) {
             CycleButton<Boolean> button = CycleButton.onOffBuilder(feature.enabled() && !ModCompat.isBlocked(feature))
@@ -97,6 +105,69 @@ public final class OptimizedSettingsScreen extends OptionsSubScreen {
                 .create(0, 0, 310, 20, Lang.c("screen.lodDistance"), (button, chunks) -> OptimizedConfig.setLodDistance(chunks));
         this.list.addBig(distance);
         this.warned.add(distance);
+
+        this.list.addHeader(Lang.c("screen.zoom"));
+        this.list.addBig(CycleButton.onOffBuilder(OptimizedConfig.zoomSmoothCamera())
+                .withTooltip(value -> Tooltip.create(Lang.c("screen.zoomSmooth.tooltip", Zoom.KEY.getTranslatedKeyMessage().getString())))
+                .create(0, 0, 310, 20, Lang.c("screen.zoomSmooth"), (button, value) -> OptimizedConfig.setZoomSmoothCamera(value)));
+    }
+
+    /** One entry of the shader switch: {@code id} null for none. */
+    private record ShaderChoice(@Nullable Identifier id, Component title, String description) {
+        String tooltip() {
+            String failed = id != null && ShaderPacks.hasFailed(id) ? "\n\n" + Lang.t("screen.shader.failed") : "";
+            return description + failed + "\n\n" + Lang.t("screen.shader.note");
+        }
+    }
+
+    /** Shader switch, then the buttons for the packs folder and for reading the packs again. */
+    private void addShaderOptions() {
+        this.list.addHeader(Lang.c("screen.shaders"));
+        List<ShaderChoice> choices = shaderChoices();
+        Identifier selected = OptimizedConfig.shader();
+        ShaderChoice current = choices.stream().filter(choice -> java.util.Objects.equals(choice.id(), selected)).findFirst().orElse(null);
+        if (current == null) { // selected, but no longer offered (pack removed or broken): shown until something else is picked
+            current = new ShaderChoice(selected, Component.literal(String.valueOf(selected)), Lang.t("screen.shader.missing", selected));
+            choices.add(current);
+        }
+        this.list.addBig(CycleButton.builder(ShaderChoice::title, current)
+                .withValues(choices)
+                .withTooltip(choice -> Tooltip.create(Component.literal(choice.tooltip())))
+                .create(0, 0, 310, 20, Lang.c("screen.shader"), (button, choice) -> OptimizedConfig.setShader(choice.id())));
+
+        Minecraft minecraft = Minecraft.getInstance();
+        Button folder = Button.builder(Lang.c("screen.shaderFolder"), button -> Blaze3D.openPath(ShaderPacks.folder(minecraft.gameDirectory.toPath())))
+                .tooltip(Tooltip.create(Component.literal(folderTooltip()))).width(150).build();
+        Button reload = Button.builder(Lang.c("screen.shaderReload"), button -> minecraft.reloadResourcePacks().thenRun(() -> minecraft.execute(() -> {
+            if (minecraft.gui.screen() == this) { // the player may have left the screen meanwhile
+                this.refresh();
+            }
+        }))).width(150).build();
+        this.list.addSmall(folder, reload);
+    }
+
+    /** Off, the built-in effects, then the effects of the packs. */
+    private static List<ShaderChoice> shaderChoices() {
+        List<ShaderChoice> choices = new ArrayList<>();
+        choices.add(new ShaderChoice(null, Lang.c("shader.off"), Lang.t("shader.off.desc")));
+        for (ShaderPacks.Effect effect : ShaderPacks.effects()) {
+            String name = effect.id().getPath();
+            choices.add(effect.pack() == null
+                    ? new ShaderChoice(effect.id(), Lang.c("shader." + name), Lang.t("shader." + name + ".desc"))
+                    : new ShaderChoice(effect.id(), Component.literal(effect.pack() + ": " + name), Lang.t("screen.shader.pack", effect.pack(), effect.id())));
+        }
+        return choices;
+    }
+
+    /** How to add packs, and which packs (or the folder itself) could not be used. */
+    private static String folderTooltip() {
+        StringBuilder text = new StringBuilder(Lang.t("screen.shaderFolder.tooltip"));
+        for (ShaderPacks.Pack pack : ShaderPacks.packs()) {
+            if (pack.error() != null) {
+                text.append("\n\n").append(Lang.t("screen.shader.broken", pack.name(), pack.error()));
+            }
+        }
+        return text.toString();
     }
 
     /** Draws the "!" badges left of the distant terrain buttons, with the warning as tooltip. */

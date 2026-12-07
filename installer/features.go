@@ -15,35 +15,43 @@ type modFeature struct {
 	Visual bool `json:"visual"`
 	// Live features apply immediately in game; the others after a restart.
 	Live bool `json:"live"`
+	// Experimental features are in no preset: only their own switch enables them.
+	Experimental bool `json:"experimental"`
 }
 
 var modFeatures = []modFeature{
-	{"memory", "safe", false, false},
-	{"redstone", "safe", false, true},
-	{"mob_ai", "safe", false, true},
-	{"explosions", "safe", false, true},
-	{"block_entity_sleep", "safe", false, true},
-	{"entity_collisions", "safe", false, true},
-	{"block_collisions", "safe", false, true},
-	{"chunk_saving", "safe", false, true},
-	{"fast_chunk_loading", "safe", false, false},
-	{"poi_index", "safe", false, true},
-	{"gl_state_cache", "safe", false, false},
-	{"sign_text", "safe", false, true},
-	{"chunk_draw_lists", "safe", false, true},
-	{"face_culling", "safe", false, true},
-	{"fast_models", "safe", false, true},
-	{"parallel_models", "safe", false, true},
-	{"biome_blend", "safe", false, true},
-	{"light_cache", "safe", false, true},
-	{"particle_physics", "safe", false, true},
-	{"ambient_particles", "safe", false, true},
-	{"background_fps", "balanced", false, true},
-	{"baked_chests", "aggressive", true, false},
-	{"nvidium", "aggressive", false, false},
-	{"lod", "aggressive", true, true},
-	{"sign_text_distance", "aggressive", true, true},
-	{"occlusion_culling", "aggressive", true, true},
+	{"memory", "safe", false, false, false},
+	{"redstone", "safe", false, true, false},
+	{"mob_ai", "safe", false, true, false},
+	{"explosions", "safe", false, true, false},
+	{"block_entity_sleep", "safe", false, true, false},
+	{"entity_collisions", "safe", false, true, false},
+	{"block_collisions", "safe", false, true, false},
+	{"chunk_saving", "safe", false, true, false},
+	{"fast_worldgen", "safe", false, true, false},
+	{"fast_quit", "safe", false, true, false},
+	{"fast_chunk_loading", "safe", false, false, false},
+	{"packet_budget", "safe", false, true, false},
+	{"poi_index", "safe", false, true, false},
+	{"gl_state_cache", "safe", false, false, false},
+	{"sign_text", "safe", false, true, false},
+	{"chunk_draw_lists", "safe", false, true, false},
+	{"face_culling", "safe", false, true, false},
+	{"fog_culling", "safe", false, true, false},
+	{"leaves_culling", "balanced", true, false, false},
+	{"dynamic_lights", "aggressive", true, true, true},
+	{"fast_models", "safe", false, true, false},
+	{"parallel_models", "safe", false, true, false},
+	{"biome_blend", "safe", false, true, false},
+	{"light_cache", "safe", false, true, false},
+	{"particle_physics", "safe", false, true, false},
+	{"ambient_particles", "safe", false, true, false},
+	{"background_fps", "balanced", false, true, false},
+	{"baked_chests", "aggressive", true, false, false},
+	{"nvidium", "aggressive", false, false, false},
+	{"lod", "aggressive", true, true, false},
+	{"sign_text_distance", "aggressive", true, true, false},
+	{"occlusion_culling", "aggressive", true, true, false},
 }
 
 // LOD distances the mod accepts, in chunks (OptimizedConfig.LOD_DISTANCES).
@@ -62,5 +70,5 @@ func presetRank(id string) int {
 
 // includedIn is Feature.includedIn: every feature of the preset's strength or weaker, nothing for "off".
 func (f modFeature) includedIn(preset string) bool {
-	return preset != "off" && presetRank(preset) >= presetRank(f.Minimum)
+	return !f.Experimental && preset != "off" && presetRank(preset) >= presetRank(f.Minimum)
 }

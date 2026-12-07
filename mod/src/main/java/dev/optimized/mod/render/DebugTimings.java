@@ -31,7 +31,23 @@ public final class DebugTimings {
     private static long lastChunkLoadReport;
 
     /** The {@code MODEL_*} phases are parts of {@code PREPARE_FEATURES} (feature {@code parallel_models}). */
-    public enum Phase { EXTRACT, SUBMIT, PREPARE_FEATURES, CHUNK_LISTS, MODEL_POSE, MODEL_COMPILE, MODEL_MERGE, LOD_PREPARE }
+    public enum Phase {
+        EXTRACT, SUBMIT, PREPARE_FEATURES, CHUNK_LISTS, MODEL_POSE, MODEL_COMPILE, MODEL_MERGE, LOD_PREPARE,
+        /** Network packets handled on the render thread (new chunks, block changes, entities). */
+        PACKETS,
+        /** Client ticks (20 per second): entities, particles, ambient effects. */
+        CLIENT_TICK,
+        /** Client light updates of the frame (pending light data of new chunks, block changes). */
+        LIGHT,
+        /** Finished section meshes copied to the GPU. */
+        TERRAIN_UPLOAD,
+        /** Part of LIGHT: queued light data of new chunks applied ({@code pollLightUpdates}). */
+        LIGHT_QUEUE,
+        /** Part of EXTRACT: block data of changed sections copied for their rebuild ({@code sectionUpdates}). */
+        SECTION_UPDATES,
+        /** Part of EXTRACT: visible entities and block entities extracted. */
+        EXTRACT_ENTITIES
+    }
 
     private static final long[] TOTAL = new long[Phase.values().length];
     private static final long[] START = new long[Phase.values().length];
@@ -45,6 +61,17 @@ public final class DebugTimings {
     private static long verySlowFrames;
     private static long worstFrameNanos;
     private static long intervalNanos;
+    /**
+     * CPU time the render thread itself used per frame (waiting for the GPU or for a processor core excluded): the
+     * work a faster graphics card does not remove.
+     */
+    private static final java.lang.management.ThreadMXBean THREADS = java.lang.management.ManagementFactory.getThreadMXBean();
+    private static long lastCpuNanos;
+    private static long intervalCpuNanos;
+    private static long worstCpuNanos;
+    /** Frames whose render-thread CPU time alone exceeds 16.7 / 33 ms (below 60 / 30 FPS on any graphics card). */
+    private static long cpuOver16;
+    private static long cpuOver33;
 
     private DebugTimings() {
     }
@@ -73,6 +100,18 @@ public final class DebugTimings {
             }
         }
         lastFrameNanos = now;
+        long cpu = THREADS.getCurrentThreadCpuTime();
+        if (lastCpuNanos != 0L) {
+            long frameCpu = cpu - lastCpuNanos;
+            intervalCpuNanos += frameCpu;
+            worstCpuNanos = Math.max(worstCpuNanos, frameCpu);
+            if (frameCpu > 33_333_333L) {
+                cpuOver33++;
+            } else if (frameCpu > 16_666_666L) {
+                cpuOver16++;
+            }
+        }
+        lastCpuNanos = cpu;
         if (CHUNK_LOAD && now - lastChunkLoadReport > 250_000_000L) {
             lastChunkLoadReport = now;
             reportChunkLoad();
@@ -93,7 +132,13 @@ public final class DebugTimings {
                 WORST[phase.ordinal()] = 0;
             }
             line.append(" | frame avg=").append(intervalNanos / 1000 / REPORT_EVERY).append("µs worst=").append(worstFrameNanos / 1000)
-                    .append("µs >50ms=").append(slowFrames).append(" >100ms=").append(verySlowFrames);
+                    .append("µs >50ms=").append(slowFrames).append(" >100ms=").append(verySlowFrames)
+                    .append(" | cpu avg=").append(intervalCpuNanos / 1000 / REPORT_EVERY).append("µs worst=").append(worstCpuNanos / 1000)
+                    .append("µs >16ms=").append(cpuOver16).append(" >33ms=").append(cpuOver33);
+            intervalCpuNanos = 0L;
+            worstCpuNanos = 0L;
+            cpuOver16 = 0L;
+            cpuOver33 = 0L;
             intervalNanos = 0L;
             worstFrameNanos = 0L;
             slowFrames = 0L;

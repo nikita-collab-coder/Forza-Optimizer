@@ -5,7 +5,9 @@ import org.lwjgl.system.MemoryUtil;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Feature {@code lod}: builds the mesh of one node of the LOD quadtree: a node of level L is 8·2^L × 8·2^L chunks and
@@ -22,6 +24,9 @@ final class LodMesher {
     /** Detail levels below this are drawn with block textures. */
     static final int TEXTURED_LEVELS = 2;
     private static final float[] SHADE = {0.5F, 1.0F, 0.8F, 0.8F, 0.6F, 0.6F}; // down, up, north, south, west, east
+
+    /** Arrays for the columns of one build, per thread: a build runs on one thread and its columns do not outlive it. */
+    private static final ThreadLocal<ColumnArrays> COLUMN_ARRAYS = ThreadLocal.withInitial(ColumnArrays::new);
 
     private LodMesher() {
     }
@@ -40,12 +45,14 @@ final class LodMesher {
         int columns = COLUMNS;
         int size = columns + 2; // with a border column on each side
         Column[] grid = new Column[size * size];
+        ColumnArrays arrays = COLUMN_ARRAYS.get();
+        arrays.reset();
         int merge = 1 << level;
         int baseCellX = nodeX * COLUMNS * merge;
         int baseCellZ = nodeZ * COLUMNS * merge;
         for (int j = 0; j < size; j++) {
             for (int i = 0; i < size; i++) {
-                grid[i + j * size] = column(store, baseCellX + (i - 1) * merge, baseCellZ + (j - 1) * merge, merge, minY, height);
+                grid[i + j * size] = column(store, arrays, baseCellX + (i - 1) * merge, baseCellZ + (j - 1) * merge, merge, minY, height);
             }
         }
         Writer writer = new Writer(level < TEXTURED_LEVELS);
@@ -144,6 +151,25 @@ final class LodMesher {
         return Math.min(end, (w << 6) + Long.numberOfTrailingZeros(bits));
     }
 
+    /** A pool of equal-length arrays handed out in order and taken back all at once by {@link #reset()}. */
+    private static final class ColumnArrays {
+        private final List<int[]> pool = new ArrayList<>();
+        private int next;
+
+        void reset() {
+            this.next = 0;
+        }
+
+        int[] take(int length) {
+            if (this.next == this.pool.size()) {
+                this.pool.add(new int[length]);
+            } else if (this.pool.get(this.next).length != length) {
+                this.pool.set(this.next, new int[length]);
+            }
+            return this.pool.get(this.next++);
+        }
+    }
+
     /**
      * Block state id (-1 for air) and biome tint by height of one (merged) column; every height outside
      * {@code low..high} is air. {@code solid} has bit {@code y} set where {@code state[y] >= 0}.
@@ -165,7 +191,7 @@ final class LodMesher {
      * columns are runs of blocks, so the merge is decided once per stretch of heights where no run starts or ends
      * (all inputs are the same there) instead of once per height.
      */
-    private static @Nullable Column column(LodStore store, int cellX, int cellZ, int merge, int minY, int height) {
+    private static @Nullable Column column(LodStore store, ColumnArrays arrays, int cellX, int cellZ, int merge, int minY, int height) {
         int[] offsets = merge < (1 << SAMPLED_LEVEL) ? null : new int[]{merge / 4, merge * 3 / 4};
         int perAxis = offsets == null ? merge : offsets.length;
         int[][] inputs = new int[perAxis * perAxis][];
@@ -183,9 +209,10 @@ final class LodMesher {
         if (known == 0) {
             return null;
         }
-        int[] state = new int[height];
-        int[] tint = new int[height];
+        int[] state = arrays.take(height);
+        int[] tint = arrays.take(height);
         Arrays.fill(state, -1);
+        Arrays.fill(tint, 0);
         int low = height;
         int high = -1;
         if (merge == 1) {

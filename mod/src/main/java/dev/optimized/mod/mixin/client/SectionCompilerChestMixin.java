@@ -15,15 +15,18 @@ import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.blockentity.ChestRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CopperChestBlock;
 import net.minecraft.world.level.block.EnderChestBlock;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
+import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.entity.TrappedChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
@@ -38,8 +41,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Map;
 
 /**
- * Feature {@code baked_chests}: a closed chest is written into the section's cutout geometry (flat-lit with block face
- * shading, like a block model) instead of being listed as a block entity of the section. Animated chests
+ * Feature {@code baked_chests}: a closed chest or shulker box is written into the section's cutout geometry (flat-lit with block face
+ * shading, like a block model) instead of being listed as a block entity of the section. Animated ones
  * ({@link AnimatedChests}) and chests whose texture is not available stay block entities.
  */
 @Mixin(SectionCompiler.class)
@@ -72,13 +75,21 @@ abstract class SectionCompilerChestMixin {
     private boolean optimized$bake(BlockEntity blockEntity, BlockState state, RenderSectionRegion region, SectionBufferBuilderPack builders,
                                    Map<ChunkSectionLayer, BufferBuilder> startedLayers) {
         ChestMeshes meshes = ChestMeshes.current();
-        ChestRenderState.ChestMaterialType material = optimized$material(blockEntity, state);
         BlockPos pos = blockEntity.getBlockPos();
-        if (meshes == null || material == null || !state.hasProperty(ChestBlock.FACING) || AnimatedChests.isAnimated(pos)) {
+        if (meshes == null || AnimatedChests.isAnimated(pos)) {
             return false;
         }
-        ChestType type = state.hasProperty(ChestBlock.TYPE) ? state.getValue(ChestBlock.TYPE) : ChestType.SINGLE;
-        ChestMeshes.Quad[] quads = meshes.mesh(material, type, state.getValue(ChestBlock.FACING));
+        ChestMeshes.Quad[] quads;
+        if (blockEntity instanceof ShulkerBoxBlockEntity shulker && state.getBlock() instanceof ShulkerBoxBlock) {
+            quads = meshes.shulker(shulker.getColor(), state.getValueOrElse(ShulkerBoxBlock.FACING, Direction.UP));
+        } else {
+            ChestRenderState.ChestMaterialType material = optimized$material(blockEntity, state);
+            if (material == null || !state.hasProperty(ChestBlock.FACING)) {
+                return false;
+            }
+            ChestType type = state.hasProperty(ChestBlock.TYPE) ? state.getValue(ChestBlock.TYPE) : ChestType.SINGLE;
+            quads = meshes.mesh(material, type, state.getValue(ChestBlock.FACING));
+        }
         if (quads == null) {
             return false;
         }

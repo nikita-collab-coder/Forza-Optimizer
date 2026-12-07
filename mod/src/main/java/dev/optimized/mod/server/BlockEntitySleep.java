@@ -1,13 +1,20 @@
 package dev.optimized.mod.server;
 
+import dev.optimized.mod.mixin.common.BrewingStandAccessor;
 import dev.optimized.mod.mixin.common.CampfireAccessor;
+import dev.optimized.mod.mixin.common.CrafterSleepMixin;
 import dev.optimized.mod.mixin.common.FurnaceAccessor;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.CampfireBlockEntity;
+import net.minecraft.world.level.block.entity.CrafterBlockEntity;
+
+import java.util.Arrays;
 
 /**
  * Feature {@code block_entity_sleep} (idea from Lithium, own implementation): states in which vanilla's server tick of
@@ -43,6 +50,18 @@ public final class BlockEntitySleep {
                 }
             }
             return true;
+        }
+        if (entity instanceof BrewingStandBlockEntity stand) {
+            // serverTick with no brewing in progress, no ingredient (so nothing is brewable), no fuel item to burn
+            // while the fuel is used up, and the bottles as last shown on the block does nothing
+            BrewingStandAccessor brewing = (BrewingStandAccessor) stand;
+            NonNullList<ItemStack> items = brewing.optimized$items();
+            return brewing.optimized$brewTime() == 0 && items.get(3).isEmpty()
+                    && !(brewing.optimized$fuel() <= 0 && items.get(4).get(DataComponents.BREWING_FUEL) != null)
+                    && Arrays.equals(brewing.optimized$potionBits(), brewing.optimized$lastPotionCount());
+        }
+        if (entity instanceof CrafterBlockEntity crafter) {
+            return ((CrafterSleepMixin) (Object) crafter).optimized$craftingTicksRemaining() == 0;
         }
         return false;
     }

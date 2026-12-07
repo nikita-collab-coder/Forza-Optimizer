@@ -1,6 +1,8 @@
 package dev.optimized.mod.config;
 
 import dev.optimized.mod.compat.ModCompat;
+import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,7 +22,9 @@ import java.util.Properties;
  * {@code config/optimized.properties}: {@code preset=off|safe|balanced|aggressive} (default aggressive) and optional
  * per-feature overrides {@code feature.<id>=true|false}. Per-mixin overrides {@code mixin.<name>=false} (debugging)
  * are still honoured by the mixin plugin. {@code lod_distance=<chunks>} is how far the simplified distant terrain
- * (feature {@code lod}) reaches, one of {@link #LOD_DISTANCES}.
+ * (feature {@code lod}) reaches, one of {@link #LOD_DISTANCES}. {@code zoom_smooth_camera=true|false} (default true):
+ * the smooth camera while zooming. {@code shader=off|<namespace>:<name>} (default off): the screen shader (a post effect,
+ * see {@code ShaderPacks}).
  */
 public final class OptimizedConfig {
     private static final Logger LOGGER = LoggerFactory.getLogger("Optimized");
@@ -36,6 +40,16 @@ public final class OptimizedConfig {
     public static final int[] LOD_DISTANCES = {32, 64, 128, 256};
     public static final int DEFAULT_LOD_DISTANCE = 64;
     private static volatile int lodDistance = DEFAULT_LOD_DISTANCE;
+    /** Whether zooming uses the smooth (cinematic) camera, as OptiFine's zoom does. */
+    private static volatile boolean zoomSmoothCamera = true;
+    /**
+     * The selected screen shader: {@code off} or a post effect id. Kept as text because the config is read before the
+     * game's classes may be loaded; {@link #shader()} turns it into an id on first use.
+     */
+    private static volatile String shaderValue = "off";
+    private static volatile @Nullable Identifier shader;
+    private static volatile boolean shaderResolved;
+    private static final java.util.regex.Pattern SHADER_ID = java.util.regex.Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     private OptimizedConfig() {
     }
@@ -60,6 +74,9 @@ public final class OptimizedConfig {
             }
         }
         lodDistance = raw.containsKey("lod_distance") ? parseLodDistance(raw.getProperty("lod_distance")) : DEFAULT_LOD_DISTANCE;
+        zoomSmoothCamera = !raw.containsKey("zoom_smooth_camera") || parseBoolean("zoom_smooth_camera", raw.getProperty("zoom_smooth_camera"));
+        shaderValue = raw.containsKey("shader") ? parseShader(raw.getProperty("shader")) : "off";
+        shaderResolved = false;
         apply();
         atStartup.clear();
         for (Feature feature : Feature.values()) {
@@ -101,6 +118,32 @@ public final class OptimizedConfig {
         save();
     }
 
+    public static boolean zoomSmoothCamera() {
+        return zoomSmoothCamera;
+    }
+
+    public static synchronized void setZoomSmoothCamera(boolean enabled) {
+        zoomSmoothCamera = enabled;
+        save();
+    }
+
+    /** The selected screen shader, or null for none. Hot path (every frame, render thread): volatile reads. */
+    public static @Nullable Identifier shader() {
+        if (!shaderResolved) {
+            String value = shaderValue;
+            shader = value.equals("off") ? null : Identifier.parse(value);
+            shaderResolved = true;
+        }
+        return shader;
+    }
+
+    public static synchronized void setShader(@Nullable Identifier id) {
+        shaderValue = id == null ? "off" : id.toString();
+        shader = id;
+        shaderResolved = true;
+        save();
+    }
+
     public static synchronized boolean isOverridden(Feature feature) {
         return overrides.containsKey(feature);
     }
@@ -136,11 +179,13 @@ public final class OptimizedConfig {
         }
         out.setProperty("preset", preset.id());
         out.setProperty("lod_distance", Integer.toString(lodDistance));
+        out.setProperty("zoom_smooth_camera", Boolean.toString(zoomSmoothCamera));
+        out.setProperty("shader", shaderValue);
         overrides.forEach((feature, value) -> out.setProperty("feature." + feature.id(), value.toString()));
         try {
             Files.createDirectories(file.getParent());
             try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                out.store(writer, "Optimized: preset = off | safe | balanced | aggressive; feature.<id>=true|false; lod_distance = 32 | 64 | 128 | 256");
+                out.store(writer, "Optimized: preset = off | safe | balanced | aggressive; feature.<id>=true|false; lod_distance = 32 | 64 | 128 | 256; zoom_smooth_camera=true|false; shader = off | <namespace>:<name>");
             }
         } catch (IOException e) {
             LOGGER.error("Cannot save {}", file, e);
@@ -155,6 +200,14 @@ public final class OptimizedConfig {
             }
         }
         throw new IllegalArgumentException(FILE_NAME + ": lod_distance must be one of " + java.util.Arrays.toString(LOD_DISTANCES) + ", got '" + value + "'");
+    }
+
+    private static String parseShader(String value) {
+        String v = value.trim();
+        if (!v.equals("off") && !SHADER_ID.matcher(v).matches()) {
+            throw new IllegalArgumentException(FILE_NAME + ": shader must be off or <namespace>:<name>, got '" + value + "'");
+        }
+        return v;
     }
 
     private static boolean parseBoolean(String key, String value) {

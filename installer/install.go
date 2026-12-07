@@ -219,15 +219,21 @@ func registerProfiles(b *bundle, mcDir string) (int, error) {
 // setDefaultJavaArgs gives a profile the game's JVM options unless it already has its own (the player's choice is
 // kept). Without them the official launcher starts the game with its defaults: 2 GB and G1 with pauses of up to 50 ms
 // (measured: dozens of 10–47 ms pauses a minute while flying over new terrain — visible freezes). ZGC pauses for well
-// under a millisecond; the heap is sized from the installed memory.
+// under a millisecond; the heap is sized from the installed memory. Compact object headers (a product option of the
+// Java 25 runtime the game ships with) shrink every object header from 12 to 8 bytes: measured live heap in a loaded
+// world 576/610 → 532/530 MB. Both it and string deduplication are among the launcher's own defaults for 26.3
+// ("default-user-jvm"), which a profile's javaArgs replace, so they are kept here.
 func setDefaultJavaArgs(entry map[string]any) {
 	if _, ok := entry["javaArgs"]; ok {
 		return
 	}
-	entry["javaArgs"] = javaArgsFor(totalMemory())
+	_, ownJava := entry["javaDir"]
+	entry["javaArgs"] = javaArgsFor(totalMemory(), !ownJava)
 }
 
-func javaArgsFor(memory uint64) string {
+// javaArgsFor sizes the heap from the installed memory; compactHeaders is false when the profile runs a Java of the
+// player's choice, which may be older than 25 and refuse the option.
+func javaArgsFor(memory uint64, compactHeaders bool) string {
 	const gib = 1 << 30
 	heap := 4 // unknown memory: the usual recommendation
 	switch {
@@ -241,7 +247,11 @@ func javaArgsFor(memory uint64) string {
 	default:
 		heap = 2
 	}
-	return fmt.Sprintf("-Xmx%dG -XX:+UseZGC", heap)
+	args := fmt.Sprintf("-Xmx%dG -XX:+UseZGC", heap)
+	if compactHeaders {
+		args += " -XX:+UseCompactObjectHeaders -XX:+UseStringDeduplication"
+	}
+	return args
 }
 
 func unregisterProfiles(b *bundle, mcDir string) error {

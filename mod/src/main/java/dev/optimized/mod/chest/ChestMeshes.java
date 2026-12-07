@@ -4,16 +4,20 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.EntityModelSet;
+import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.object.chest.ChestModel;
 import net.minecraft.client.renderer.MultiblockChestResources;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.blockentity.ChestRenderer;
+import net.minecraft.client.renderer.blockentity.ShulkerBoxRenderer;
 import net.minecraft.client.renderer.blockentity.state.ChestRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.sprite.SpriteId;
 import net.minecraft.core.Direction;
 import net.minecraft.data.AtlasIds;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -22,8 +26,9 @@ import org.slf4j.LoggerFactory;
 /**
  * Feature {@code baked_chests} (idea from Enhanced Block Entities, own implementation): the geometry of a closed chest
  * for every material, chest type and facing, taken from vanilla's own {@code ChestModel} exactly as
- * {@code ChestRenderer} poses it, with texture coordinates in the block atlas (the chest textures are added to it,
- * see {@code SpriteSourceListMixin}). Built on the render thread whenever the section compiler is recreated (after
+ * {@code ChestRenderer} poses it, and of a closed shulker box for every colour and facing, posed as
+ * {@code ShulkerBoxRenderer} does with its lid shut; texture coordinates are in the block atlas (the chest and shulker
+ * textures are added to it, see {@code SpriteSourceListMixin}). Built on the render thread whenever the section compiler is recreated (after
  * every resource reload); read by section compile threads, so the result is immutable.
  */
 public final class ChestMeshes {
@@ -37,9 +42,16 @@ public final class ChestMeshes {
     private static volatile @Nullable ChestMeshes current;
 
     private final Quad[][][] meshes; // [material][type * 4 + facing] -> quads
+    private final Quad[][][] shulkers; // [colour id + 1, 0 = undyed][facing ordinal] -> quads
 
-    private ChestMeshes(Quad[][][] meshes) {
+    private ChestMeshes(Quad[][][] meshes, Quad[][][] shulkers) {
         this.meshes = meshes;
+        this.shulkers = shulkers;
+    }
+
+    /** The closed shulker box's quads ({@code color} null for the undyed box), or null if its texture is missing. */
+    public Quad @Nullable [] shulker(@Nullable DyeColor color, Direction facing) {
+        return this.shulkers[color == null ? 0 : color.getId() + 1][facing.ordinal()];
     }
 
     public static @Nullable ChestMeshes current() {
@@ -74,7 +86,7 @@ public final class ChestMeshes {
         for (ChestRenderState.ChestMaterialType material : materials) {
             for (ChestType type : types) {
                 SpriteId spriteId = Sheets.chooseSprite(material, type);
-                TextureAtlasSprite sprite = blocks.getSprite(spriteId.texture());
+                TextureAtlasSprite sprite = blocks.getSprite(BakedSprites.alias(spriteId.texture()));
                 if (sprite == blocks.missingSprite()) {
                     missing++;
                     continue;
@@ -85,8 +97,34 @@ public final class ChestMeshes {
                 }
             }
         }
-        current = new ChestMeshes(meshes);
-        LOGGER.info("Baked chest meshes built ({} textures missing from the block atlas)", missing);
+        Quad[][][] shulkers = new Quad[DyeColor.values().length + 1][Direction.values().length][];
+        ModelPart shulkerModel = models.bakeLayer(ModelLayers.SHULKER_BOX);
+        for (int c = 0; c < shulkers.length; c++) {
+            SpriteId spriteId = c == 0 ? Sheets.DEFAULT_SHULKER_TEXTURE_LOCATION : Sheets.getShulkerBoxSprite(DyeColor.byId(c - 1));
+            TextureAtlasSprite sprite = blocks.getSprite(BakedSprites.alias(spriteId.texture()));
+            if (sprite == blocks.missingSprite()) {
+                missing++;
+                continue;
+            }
+            for (Direction facing : Direction.values()) {
+                shulkers[c][facing.ordinal()] = captureShulker(shulkerModel, sprite, facing);
+            }
+        }
+        current = new ChestMeshes(meshes, shulkers);
+        LOGGER.info("Baked chest and shulker box meshes built ({} textures missing from the block atlas)", missing);
+    }
+
+    /** The lid shut, as {@code ShulkerBoxModel.setupAnim(0)} poses it. */
+    private static Quad[] captureShulker(ModelPart root, TextureAtlasSprite sprite, Direction facing) {
+        root.getAllParts().forEach(ModelPart::resetPose);
+        ModelPart lid = root.getChild("lid");
+        lid.setPos(0.0F, 24.0F, 0.0F);
+        lid.yRot = 0.0F;
+        PoseStack poseStack = new PoseStack();
+        poseStack.mulPose(ShulkerBoxRenderer.modelTransform(facing));
+        Capture capture = new Capture();
+        root.render(poseStack, sprite.wrap(capture), 0, 0, -1);
+        return capture.quads();
     }
 
     private static Quad[] capture(ChestModel model, TextureAtlasSprite sprite, Direction facing) {

@@ -310,7 +310,7 @@ function presetMatches(cfg) {
 }
 
 function includedIn(f, preset) {
-  return preset !== "off" && ui.state.presets.indexOf(preset) >= ui.state.presets.indexOf(f.minimum);
+  return !f.experimental && preset !== "off" && ui.state.presets.indexOf(preset) >= ui.state.presets.indexOf(f.minimum);
 }
 
 function renderOptimization() {

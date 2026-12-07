@@ -9,6 +9,7 @@ import net.minecraft.world.level.chunk.PaletteResize;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -20,7 +21,9 @@ import java.util.Arrays;
  * holds only the values in use. Vanilla unpacks all entries and looks each run up in the new hash palette; for a
  * uniform container (all air, one biome) it unpacks 4096 zeros to learn a single value. Here a uniform container adds
  * its one value directly, and the others map old ids through a small array, asking the new palette once per distinct
- * id in first-seen order. The new palette and the contents are the same as vanilla's.
+ * id in first-seen order. The new palette and the contents are the same as vanilla's. The returned array is only
+ * packed into the new storage by {@code pack}, so it is a per-thread buffer reused for every container (saving runs on
+ * several threads), not a new 16 KiB array each time.
  */
 @Mixin(PalettedContainer.class)
 abstract class PalettedContainerPackMixin {
@@ -32,6 +35,9 @@ abstract class PalettedContainerPackMixin {
     private static final boolean VERIFY = Boolean.getBoolean("optimized.debug.verifyChunkSaving");
     @Unique
     private static final Logger LOGGER = LoggerFactory.getLogger("Optimized");
+    /** Per-thread re-encoding buffers, one per container size (4096 blocks, 64 biomes). */
+    @Unique
+    private static final ThreadLocal<Int2ObjectOpenHashMap<int[]>> BUFFERS = ThreadLocal.withInitial(Int2ObjectOpenHashMap::new);
 
     @WrapOperation(method = "pack", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/level/chunk/PalettedContainer;reencodeContents(Lnet/minecraft/util/BitStorage;Lnet/minecraft/world/level/chunk/Palette;Lnet/minecraft/world/level/chunk/Palette;)[I"))
@@ -57,13 +63,10 @@ abstract class PalettedContainerPackMixin {
         Palette<T> oldPalette = (Palette<T>) from;
         Palette<T> newPalette = (Palette<T>) to;
         PaletteResize<T> noResize = PaletteResize.noResizeExpected();
-        int[] buffer = new int[storage.getSize()];
+        int[] buffer = BUFFERS.get().computeIfAbsent(storage.getSize(), int[]::new);
         if (storage.getBits() == 0) {
-            // Zero-bit storage holds id 0 everywhere.
-            int id = newPalette.idFor(oldPalette.valueFor(0), noResize);
-            if (id != 0) {
-                Arrays.fill(buffer, id);
-            }
+            // Zero-bit storage holds id 0 everywhere (the buffer is reused: every entry is written).
+            Arrays.fill(buffer, newPalette.idFor(oldPalette.valueFor(0), noResize));
             return buffer;
         }
         storage.unpack(buffer);
